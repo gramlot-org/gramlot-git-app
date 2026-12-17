@@ -11,10 +11,12 @@ from . import model
 
 
 class Preview(SqlDatabaseConfig):
+    def __init__(self, dsn):
+        self.dsn = dsn
+        super().__init__()
+
     def main(self, root):
-        packages = root.db(
-            "preview", implementation="postgres", conninfo=os.environ["GITAPP_BROWSER_DSN"]
-        ).packages()
+        packages = root.db("preview", implementation="postgres", conninfo=self.dsn).packages()
         packages.package("adm", sqlschema="adm", sqlprefix=False).table("user", pkey="id").column(
             "id", size="22"
         )
@@ -202,7 +204,7 @@ if __name__ == "__main__":
             or db.execute("SELECT to_regnamespace('gitapp')").fetchone()[0]
         ):
             raise RuntimeError("Expected a fresh gitapp_preview database")
-    app = AsqueelDb(Preview())
+    app = AsqueelDb(Preview(dsn))
     try:
         app.migrate()
     finally:

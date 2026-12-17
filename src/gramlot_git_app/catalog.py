@@ -152,9 +152,9 @@ def display(value):
     return str(value).strip()
 
 
-def read():
+def read(dsn=None):
     result = {}
-    with psycopg.connect(os.environ["GITAPP_BROWSER_DSN"], row_factory=dict_row) as db:
+    with psycopg.connect(dsn or os.environ["GITAPP_BROWSER_DSN"], row_factory=dict_row) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         db.execute("SET LOCAL TIME ZONE 'Europe/Rome'")
         for table, (_, fields) in TABLES.items():

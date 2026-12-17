@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "gitapp",
+  "title": "Git App",
+  "version": "0.1.0",
+  "lan": false,
+  "targets": ["desktop"],
+  "description": "Archivio Git in sola lettura per repository, collaborazioni ed eventi.",
+  "monogram": {"letters":"GA","bodyColor":"#143648","accentColor":"#72e0c3"}
+}

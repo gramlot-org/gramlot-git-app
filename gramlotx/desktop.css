@@ -1,0 +1,29 @@
+.gitapp{
+  color-scheme:dark; --ink:#eaedf2; --teal:#9ecaff; --line:#363b44;
+  --gramlot-ink:var(--ink); --gramlot-text:var(--ink); --gramlot-border:var(--line);
+  --gramlot-surface:#22262c; --gramlot-surface-subtle:#1d2126; --gramlot-field-background:#15191e;
+  --gramlot-selected:#304965; --gramlot-action:#a1cfff; --gramlot-action-hover:#fff;
+  --gramlot-grid-background:#21252b; --gramlot-grid-header-background:#2b3038;
+  --gramlot-grid-empty-background:#1e2127; --gramlot-grid-row-alt-background:#242930;
+  --gramlot-grid-color:#e4e9f1; --gramlot-grid-header-color:#cdd7e2;
+  --gramlot-grid-selected-background:#304a67; --gramlot-grid-row-hover-background:#334254;
+  --gramlot-grid-border-color:var(--line); --gramlot-grid-header-border-color:#464d59;
+  --gramlot-grid-column-border-color:var(--line); --gramlot-grid-row-border-color:var(--line);
+  background:#16181c
+}
+.gitapp .mast{background:#27292d;min-height:46px;border-bottom:1px solid #101215}
+.gitapp .side,.gitapp .mobile{background:#1b1e23;border-color:var(--line)}
+.gitapp .content{padding:10px 22px 24px}
+.gitapp .status,.gitapp dt,.gitapp h3{color:#acb8c8}
+.gitapp .navitem{color:#dfe4ec}
+.gitapp .navitem:hover,.gitapp .current,.gitapp .jump:hover{background:#2c405b;color:#b1d5ff}
+.gitapp .total,.gitapp .jump{background:#283c54;color:#a8cdff}
+.gitapp .detail,.gitapp .records,.gitapp .overview>div{background:#212429;border:1px solid var(--line);border-radius:14px}
+.gitapp .facts{border-color:var(--line)}
+.gitapp .note{color:#edc58b}
+.gitapp .overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.gitapp .overview>div{padding:14px 18px;display:grid;grid-template-columns:1fr auto;align-items:center}
+.gitapp .overview span{color:#aab5c5;grid-column:1/-1;font-weight:600}
+.gitapp .overview strong{font-size:30px;line-height:1.35}
+.gitapp .overview gramlot-button{border-radius:10px;background:#2c405b;color:#bfd6f4;--gramlot-action:#bfd6f4}
+@media(max-width:720px){.gitapp .overview{display:none}.gitapp .content{padding:10px}}
