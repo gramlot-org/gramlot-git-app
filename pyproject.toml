@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = ["asqueel>=0.10.2", "psycopg[binary]"]
 
 [project.optional-dependencies]
+browser = ["gramlot==0.6.2", "gramlot-py-server==0.6.1", "uvicorn"]
 test = ["pytest", "httpx"]
 
 [tool.pytest.ini_options]

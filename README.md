@@ -1,7 +1,29 @@
 # gramlot-git-app
 GitHub application built with Gramlot; progressive successor to the legacy gnrgh application.
 
-## Signed pushes and Studio
+## Git App browser
+
+The standalone Gramlot page at /app/ displays 19 related tables. Install
+the browser extra. This preview is intended for small synthetic datasets.
+It loads the projected fields in memory on each request. It has no login.
+Do not expose real repository data or credentials through this preview.
+
+Use a fresh isolated PostgreSQL cluster on a private Unix socket. Create an
+empty database named gitapp_preview. With GITAPP_BROWSER_DSN pointing at
+that database as the owner, run python -m gramlot_git_app.browser_seed once.
+The initializer refuses an existing gitapp schema. Its adm.user is a stub.
+
+Create a separate login with USAGE on schema gitapp and SELECT on its tables
+only. Set GITAPP_BROWSER_DSN for the web process to this reader login.
+Run python -m gramlot_git_app.browser --port 8179 behind the local development
+proxy. The browser requests read-only transactions. Refresh reloads the
+database. No forge sync, webhook receiver or event worker runs in this app.
+
+Use the navigation to choose a table, filter the grid, select a row and
+follow a link to related records. The mobile selector replaces the sidebar.
+An event marked demo is a seeded record, never a delivery receipt.
+
+## Separate signed push and Studio adapters
 
 Python 3.12+, Git with SHA-1 repositories, Asqueel 0.10.2 or newer and
 PostgreSQL are required. The host supplies adm.user.id (22 characters).
