@@ -27,3 +27,12 @@
 .gitapp .overview strong{font-size:30px;line-height:1.35}
 .gitapp .overview gramlot-button{border-radius:10px;background:#2c405b;color:#bfd6f4;--gramlot-action:#bfd6f4}
 @media(max-width:720px){.gitapp .overview{display:none}.gitapp .content{padding:10px}}
+.gitapp .project{background:#212429;border-color:var(--line)}
+.gitapp .meta{color:#acb8c8}
+.gitapp .tabs .active{color:#16212c;background:#9ecaff}
+.gitapp .projecttree{--gramlot-tree-selected-background:#2c405b;--gramlot-tree-selected-color:#b1d5ff;--gramlot-tree-hover-background:#283442;--gramlot-tree-badge-background:#2a3848;--gramlot-tree-badge-color:#c3d6e8}
+.gitapp{--gramlot-label-color:#bdcbe0;--gramlot-text-secondary:#bdcbe0;--gramlot-control-background:#20252b;--gramlot-choice-background:#20252b;--gramlot-button-background:#294563;--gramlot-button-color:#eff6ff;--gramlot-button-hover:#39587b}
+.gitapp .connector select{background:#20252b;color:#eff6ff}
+.gitapp .connector{--gramlot-ink:#eff6ff;--gramlot-surface:#20252b;--gramlot-border-control:#607086}
+.gitapp .connector gramlot-select{--gramlot-ink:#1d2940;--gramlot-field-background:white}
+.gitapp .connector label{color:#bdcbe0}

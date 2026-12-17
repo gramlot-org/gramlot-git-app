@@ -35,3 +35,16 @@ body{margin:0;background:#f4f6fa}
 .gitapp .reload{--gramlot-action:white;--gramlot-action-hover:#16324d}
 .gitapp .mobile{display:none}
 @media(max-width:720px){.gitapp .side{display:none}.gitapp .mobile{display:block;background:white;padding:6px 12px}.gitapp .work{grid-template-rows:minmax(0,1fr)}.gitapp .facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gitapp .work{grid-template-columns:250px minmax(0,1fr)}
+.gitapp .projecttree{display:block;width:100%;margin:12px 0;--gramlot-tree-row-height:32px;--gramlot-tree-selected-background:#dff4ee;--gramlot-tree-selected-color:#005d50}
+.gitapp .projects{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px}
+.gitapp .project{padding:18px;border:1px solid #dce4ed;border-radius:12px;background:white;min-width:0}
+.gitapp .projectname{display:block;font-size:20px;font-weight:650;margin-top:8px;--gramlot-field-font-size:20px;--gramlot-button-padding:0;--gramlot-action:var(--teal)}
+.gitapp .meta{font-size:13px;color:#516982;overflow-wrap:anywhere}
+.gitapp .project p{overflow-wrap:anywhere}
+.gitapp .project .links{margin-bottom:0}
+.gitapp .tabs .active{color:white;background:#026959}
+.gitapp .side{padding-top:16px}
+.gitapp .content{padding-top:22px}
+.gitapp .connector{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:15px 0}
+@media(max-width:720px){.gitapp .work{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.gitapp .side{display:flex;align-items:center;gap:8px;padding:8px}.gitapp .side .navitem{width:auto}.gitapp .projecttree{display:none}.gitapp .content{padding:12px}}

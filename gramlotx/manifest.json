@@ -2,7 +2,7 @@
   "format": 1,
   "id": "gitapp",
   "title": "Git App",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "lan": false,
   "targets": ["desktop"],
   "description": "Archivio Git in sola lettura per repository, collaborazioni ed eventi.",

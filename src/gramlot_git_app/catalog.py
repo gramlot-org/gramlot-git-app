@@ -192,3 +192,15 @@ def related(data, table, key):
             if any(row[f] == key for f in fields):
                 links[child].append(rid)
     return links
+
+
+def hierarchy(data):
+    """Use internal IDs for grouping, including when two hosts share a login."""
+    groups = {key: [] for key in data["organization"]}
+    for key, repo in data["repository"].items():
+        owner = repo["organization_id"]
+        org = data["organization"].get(owner)
+        if not org or org["git_host_id"] != repo["git_host_id"]:
+            owner = None
+        groups.setdefault(owner, []).append(key)
+    return groups

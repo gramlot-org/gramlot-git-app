@@ -1,13 +1,21 @@
 # Git App
 
-## Browse a repository
+## Explore an organization
 
-Select Repository, search for gateway and click atlante/gateway. Choose Branch in the detail area to see its two branches. Choose Mostra tutti to restore the full list. Follow the repository name to go back to the repository. You can also follow the organization or Git server.
+Select atlante in the sidebar to see its four repositories. Expand the arrow next to atlante and choose gateway. Select Branch, Pull request, Issue or Commit to inspect related records. Choose the organization name above the repository to return. Tutte le tabelle opens the complete local catalog.
 
-## Review events
+## Connect without a webhook
 
-Open Eventi webhook and select demo-gateway. Its links lead to the corresponding repository and issue. These records are examples. No webhook receiver runs in this version.
+Choose Collega organizzazione, enter gramlot-org and click Collega. Select gramlot to see its branches. GitHub supplies public data without credentials. For Forgejo choose the provider and enter the HTTPS server URL, including any installation subdirectory. Each repository section reads the first 100 API results at most. Issue excludes pull requests from that result. Aggiorna fetches the organization and current section again. Requests are subject to GitHub rate limits. To disconnect, choose Cambia organizzazione and Torna alla demo.
+
+## Provider tokens
+
+In the installed Mac application select the provider, enter the server for Forgejo, and choose Salva o sostituisci. Check the URL in the native dialog and supply a read-only token. Stato token checks local storage, not authorization at the provider. Rimuovi token asks for confirmation. Each API base has its own Keychain item. Git App does not use or change the global GramlotX account. Web previews cannot access tokens. The first page contains up to 100 records on GitHub and up to 50 on Forgejo.
+
+## Review local events
+
+In the demo, open Eventi webhook and select demo-gateway. Its links lead to the corresponding repository and issue. No webhook receiver runs in this version.
 
 ## Local data
 
-This desktop preview initializes its own GramlotX database with synthetic data once. Aggiorna reloads local data. The browser has no write commands. No remote credentials, Git client or external database server are required.
+This desktop app initializes its own GramlotX database with synthetic data once. The browser has no write commands. API results remain in memory and never replace the local records.

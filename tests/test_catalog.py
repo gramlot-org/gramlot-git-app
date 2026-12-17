@@ -23,3 +23,20 @@ def test_catalog(database, monkeypatch):  # noqa: F811
     assert set(related(data, "git_host", "GitHub")["repository"]).isdisjoint(
         related(data, "git_host", "Forgejo")["repository"]
     )
+
+
+def test_hierarchy_respects_hosts_and_unassigned_repositories():
+    from gramlot_git_app.catalog import hierarchy
+
+    data = {
+        "organization": {
+            "o1": {"login": "same", "git_host_id": "a"},
+            "o2": {"login": "same", "git_host_id": "b"},
+        },
+        "repository": {
+            "r1": {"organization_id": "o1", "git_host_id": "a"},
+            "r2": {"organization_id": "o2", "git_host_id": "b"},
+            "r3": {"organization_id": "o1", "git_host_id": "b"},
+        },
+    }
+    assert hierarchy(data) == {"o1": ["r1"], "o2": ["r2"], None: ["r3"]}

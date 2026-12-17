@@ -21,4 +21,4 @@ GramlotX assigns gx_gitapp to the installed application and gx_dev-gitapp
 to its editable preview. On first open, the page creates the schema and
 example data only in the assigned database. Existing gitapp schemas are
 left alone. Subsequent browsing is read-only. The sample user table in adm
-only supports foreign keys. There is no live webhook or credential setup.
+only supports foreign keys. The installed app can also read GitHub and Forgejo through REST. Per-server tokens use the Mac Keychain. No webhook is active.
