@@ -36,3 +36,12 @@
 .gitapp .connector{--gramlot-ink:#eff6ff;--gramlot-surface:#20252b;--gramlot-border-control:#607086}
 .gitapp .connector gramlot-select{--gramlot-ink:#1d2940;--gramlot-field-background:white}
 .gitapp .connector label{color:#bdcbe0}
+.gitapp .assistant[hidden]{display:none!important}
+.gitapp .assistant{display:flex;flex-direction:column;min-height:0;width:clamp(325px,31vw,460px);border-left:1px solid #39414d;background:#1d2127;--gramlot-surface:#1d2127;--gramlot-text-secondary:#b7c5d6;--gramlot-ink:#e3eaf3;--gramlot-field-background:#15191e}
+.gitapp .chat-head{display:flex;align-items:center;padding:8px 10px 8px 16px;gap:4px;border-bottom:1px solid var(--line)}
+.gitapp .chat-head strong{margin-right:auto;font-size:15px}
+.gitapp .chat-note{font-size:12px;line-height:1.55;color:#b5c5d8;padding:12px 16px;margin:0}
+.gitapp .assistant select{background:#262e39;color:#e3eaf3;min-width:0;max-width:76%}
+.gitapp .assistant textarea{background:#141920;color:#edf2f7;border:1px solid #435063}
+.gitapp .assistant textarea::placeholder{color:#a6b4c6}
+@media(max-width:970px){.gitapp .assistant{position:absolute;inset:0 0 0 auto;z-index:5;width:min(385px,100%);box-shadow:-6px 0 28px #0005}}

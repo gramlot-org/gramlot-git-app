@@ -25,3 +25,7 @@ In the demo, open Eventi webhook and select demo-gateway. Its links lead to the 
 ## Local data
 
 This desktop app initializes its own GramlotX database with synthetic data once. The browser has no write commands. API results remain in memory and never replace the local records.
+
+## Chat
+
+Use the speech bubble at the far right to open or hide the chat. Type /aiuto for local help. In the installed app, choose a model configured in GramlotX before sending a question. The app includes up to five recent exchanges with the same model. It does not attach repository data or credentials. Keep secrets out of messages. Nuova chat clears the conversation.

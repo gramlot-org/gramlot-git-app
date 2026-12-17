@@ -183,19 +183,38 @@ class Browser:
         bar = app.header(class_="mast")
         bar.strong("Git App")
         bar.span("^.status", class_="status")
-        bar.button(
-            "Aggiorna",
-            action="this.SET('.revision',this.GET('.revision')+1)",
-            class_="reload button--quiet",
-        )
-        if self.desktop:
-            bar.button(
-                "Collega organizzazione",
-                action="this.SET('.route',dest)",
-                dest=route("connect"),
-                class_="reload button--quiet",
+        tools = bar.div(class_="mast-tools", role="toolbar", aria_label="Comandi Git App")
+
+        def command(icon, label, action, **kw):
+            tools.button(
+                icon=icon,
+                title=label,
+                aria_label=label,
+                action=action,
+                variant="quiet",
+                class_="mast-command",
+                **kw,
             )
-        app.div(class_="work").remote("shell", revision="^.revision", owner="^.owner")
+
+        command("home", "Organizzazioni", "this.SET('.route',dest)", dest=route("home"))
+        command("refresh", "Aggiorna", "this.SET('.revision',this.GET('.revision')+1)")
+        if self.desktop:
+            command(
+                "link", "Collega organizzazione", "this.SET('.route',dest)", dest=route("connect")
+            )
+            app.dataSetter(".chatOpen", False)
+            command(
+                "chat",
+                "Chat LLM",
+                "this.SET('.chatOpen',!this.GET('.chatOpen'))",
+                aria_expanded="^.chatOpen",
+                aria_controls="git-assistant",
+                id="chat-opener",
+            )
+        body = app.div(class_="git-body")
+        body.div(class_="work").remote("shell", revision="^.revision", owner="^.owner")
+        if self.desktop:
+            self.chat_panel(body)
 
     @source
     def shell(self, root, revision=0, owner="", **kwargs):

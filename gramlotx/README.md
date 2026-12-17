@@ -22,3 +22,5 @@ to its editable preview. On first open, the page creates the schema and
 example data only in the assigned database. Existing gitapp schemas are
 left alone. Subsequent browsing is read-only. The sample user table in adm
 only supports foreign keys. The installed app can also read GitHub and Forgejo through REST. Per-server tokens use the Mac Keychain. No webhook is active.
+
+The toolbar offers Home, Refresh, Connect and Chat. The right pane stays mounted while navigating. The preview supports local /aiuto only. The installed app uses the GramlotX model selector and sends chat text on explicit submission.
