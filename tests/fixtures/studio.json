@@ -1,0 +1,7 @@
+{
+  "repository_id": "repo-a",
+  "sha": "6c2644987e0aa217fc1f09c23e43dbfe8c9192c2",
+  "path": "src/demo.py",
+  "line": 2,
+  "text": "def answer():\n    return 42\n"
+}

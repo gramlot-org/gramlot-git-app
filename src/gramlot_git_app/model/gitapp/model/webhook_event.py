@@ -32,3 +32,8 @@ class Table:
             "pull_request.id", relation_name="webhook_events", foreign_key=True, onDelete="setnull"
         )
         tbl.compositeColumn("host_delivery", columns="git_host_id,delivery_id", unique=True)
+        tbl.column("processing", size=":12", indexed=True, name_long="Processing state")
+        tbl.column("attempts", dtype="I", name_long="Attempts")
+        tbl.column("normalized", dtype="T", name_long="Normalized event JSON")
+        tbl.column("sage_sent", dtype="B", name_long="Acknowledged by Sage")
+        tbl.column("ci_sent", dtype="B", name_long="Acknowledged by CI")
