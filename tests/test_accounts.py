@@ -13,6 +13,7 @@ def test_preview_is_public(monkeypatch):
 
 
 def test_host_tokens(monkeypatch):
+    monkeypatch.setattr("gramlot_git_app.onepassword.reference", lambda *args: False)
     monkeypatch.setattr(accounts, "desktop_credentials", lambda: True)
     entries = {}
 

@@ -55,6 +55,12 @@ def credential(base, action, token=""):
         if action == "read":
             return ""
         raise ConnectionProblem("Portachiavi disponibile solo nell’app installata.")
+    from . import onepassword
+
+    if action == "read":
+        ref = onepassword.reference(base)
+        if ref:
+            return onepassword.resolve(ref)
     from providers import system_credential
 
     try:
@@ -93,7 +99,16 @@ def manage(provider, server, operation):
     if not desktop_credentials():
         raise ConnectionProblem("Usa Git App installata sul Mac.")
     base = base_url(provider, server)
-    if operation == "status":
+    from . import onepassword
+
+    if operation in ("op_save", "op_remove"):
+        message = onepassword.configure(base, operation == "op_remove")
+    elif onepassword.reference(base, "status"):
+        if operation == "status":
+            message = "1Password attivo · riferimento configurato"
+        else:
+            raise ConnectionProblem("Scollega 1Password prima di modificare il token locale.")
+    elif operation == "status":
         message = "Token configurato" if credential(base, "status") else "Nessun token"
     elif operation == "save":
         credential(base, "write", prompt(base, False))

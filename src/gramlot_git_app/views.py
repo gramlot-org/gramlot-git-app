@@ -260,13 +260,15 @@ class Browser:
             )
             pane.h2("Token del server")
             pane.p(
-                "Per GitHub pubblico il token è facoltativo. Ogni server ha una voce distinta nel Portachiavi del Mac. Usa permessi di sola lettura."
+                "Per ogni server puoi usare il Portachiavi del Mac oppure 1Password. Per GitHub pubblico il token è facoltativo."
             )
             tools = pane.div(class_="connector")
             for label, op in [
                 ("Stato token", "status"),
-                ("Salva o sostituisci", "save"),
-                ("Rimuovi token", "remove"),
+                ("Salva nel Portachiavi", "save"),
+                ("Rimuovi token locale", "remove"),
+                ("Usa 1Password", "op_save"),
+                ("Scollega 1Password", "op_remove"),
             ]:
                 tools.button(label, disabled="^git.busy").dataRpc(
                     "account",
@@ -278,6 +280,10 @@ class Browser:
                     _onResult="this.SET('git.busy',false)",
                     _onError="this.SET('git.busy',false);this.SET('git.notice','Operazione non riuscita')",
                 )
+            pane.p(
+                "Con 1Password incolla solo il riferimento op://cassaforte/elemento/campo nella finestra del Mac. Il token locale resta sospeso finché non scolleghi 1Password.",
+                class_="meta",
+            )
             pane.p("^git.notice", class_="meta")
         else:
             pane.p(

@@ -10,7 +10,13 @@ Choose Collega organizzazione, enter gramlot-org and click Collega. Select graml
 
 ## Provider tokens
 
-In the installed Mac application select the provider, enter the server for Forgejo, and choose Salva o sostituisci. Check the URL in the native dialog and supply a read-only token. Stato token checks local storage, not authorization at the provider. Rimuovi token asks for confirmation. Each API base has its own Keychain item. Git App does not use or change the global GramlotX account. Web previews cannot access tokens. The first page contains up to 100 records on GitHub and up to 50 on Forgejo.
+In the installed Mac application select the provider, enter the server for Forgejo, and choose Salva nel Portachiavi. Check the URL in the native dialog and supply a read-only token. Stato token checks local storage, not authorization at the provider. Rimuovi token asks for confirmation. Each API base has its own Keychain item. Git App does not use or change the global GramlotX account. Web previews cannot access tokens. The first page contains up to 100 records on GitHub and up to 50 on Forgejo.
+
+## Optional 1Password CLI
+
+Enable the 1Password desktop app integration with its CLI. Select GitHub or specify your Forgejo server, choose Usa 1Password and check the destination URL in the Mac dialog. Paste a field reference such as op://Development/GitHub/token. A section before the field is optional. Do not paste the token itself. Git App keeps the reference in a separate Keychain entry. Stato token checks configuration without reading the secret.
+
+Collega and Aggiorna use op read on demand for each API request. Approve access in 1Password when requested. A failed read blocks that request. Scollega 1Password removes only the reference and resumes any previous local token. The app does not edit your 1Password vault.
 
 ## Review local events
 

@@ -14,7 +14,14 @@ def assemble(project):
         template / "packages", project / "packages", ignore=shutil.ignore_patterns("__pycache__")
     )
     package = project / "packages/main"
-    for name in ("catalog.py", "views.py", "direct.py", "accounts.py", "browser_seed.py"):
+    for name in (
+        "catalog.py",
+        "views.py",
+        "direct.py",
+        "accounts.py",
+        "onepassword.py",
+        "browser_seed.py",
+    ):
         shutil.copyfile(src / name, package / name)
     shutil.copytree(src / "model", package / "model", ignore=shutil.ignore_patterns("__pycache__"))
     (package / "pages/index.css").write_text(
