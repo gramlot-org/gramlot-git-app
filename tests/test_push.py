@@ -45,7 +45,11 @@ def test_fixture(tmp_path):
 
 
 def test_push(database, tmp_path, monkeypatch):  # noqa: F811
-    _, dsn = database
+    exercise_push(database, tmp_path, monkeypatch, Webhook)
+
+
+def exercise_push(db_info, tmp_path, monkeypatch, ingress):
+    _, dsn = db_info
     demo = demo_app(tmp_path)
     sha = demo.head["sha"]
     root = demo.root
@@ -65,8 +69,11 @@ def test_push(database, tmp_path, monkeypatch):  # noqa: F811
     allowed = {"repo-a"}
     mirror_b = tmp_path / "mirror-b"
     git(root, "clone", "--mirror", str(root), str(mirror_b))
-    service = GitApp(dsn, {"repo-a": mirror, "repo-b": mirror_b}, allowed.__contains__)
-    hooks = Webhook(service)
+    config = tmp_path / "sage.json"
+    service = GitApp(
+        dsn, {"repo-a": mirror, "repo-b": mirror_b}, allowed.__contains__, sage_config=config
+    )
+    hooks = ingress(service)
 
     def send(host="a", delivery="one", secret=None, **updates):
         body = json.dumps(
@@ -87,6 +94,12 @@ def test_push(database, tmp_path, monkeypatch):  # noqa: F811
             content=body,
         ).status_code
 
+    ping = b'{"repository":{"id":42}}'
+    headers = {"x-github-event": "ping", "x-github-delivery": "check"}
+    assert request(hooks, "POST", "/hooks/a", headers=headers, content=ping).status_code == 403
+    headers["x-hub-signature-256"] = "sha256=" + hmac.digest(b"a", ping, "sha256").hex()
+    assert request(hooks, "POST", "/hooks/a", headers=headers, content=ping).status_code == 200
+    assert service.process_one() is None
     assert send(secret="bad") == 403
     assert send(repository={"id": 99}) == 403
     assert send(ref="refs/heads/../oops") == 400
@@ -173,12 +186,28 @@ def test_push(database, tmp_path, monkeypatch):  # noqa: F811
     forced = service.process_one()
     assert forced["current"] == sha and forced["complete"]
     assert service.source("repo-a", new, "src/new.py", 2)["text"] == demo.head["text"]
+    assert service.deliver_one("sage", lambda e: True) is None
+    config.write_text(json.dumps({"profile": "sage", "hosts": {"https://b": {"42": "org/b"}}}))
+    assert service.deliver_one("sage", lambda e: True) is None
+    config.write_text(
+        json.dumps(
+            {
+                "profile": "sage",
+                "hosts": {"https://a": {"42": "org/a"}, "https://b": {"42": "org/b"}},
+            }
+        )
+    )
     assert service.deliver_one("sage", lambda e: False) is False
     allowed.add("repo-b")
     for consumer in ("sage", "ci"):
         seen = {}
 
         def accept(event):
+            if consumer == "sage":
+                assert event["host"] == "https://" + event["host_id"]
+                assert event["external_id"] == "42"
+            else:
+                assert "external_id" not in event
             seen[event["event_id"]] = event
             return True
 

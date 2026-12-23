@@ -1,7 +1,18 @@
-# gramlot-git-app
+# Gitlot
 GitHub application built with Gramlot; progressive successor to the legacy gnrgh application.
 
-## Git App browser
+## Gitlot browser
+
+The UI requires a runtime that exports native FramePage and SettingsPane.
+Check the target browser or GramlotX Python environment before updating
+the pages with `python -c "from gramlot import FramePage, SettingsPane"`.
+If the installed release lacks either component, use a compatible runtime
+with the browser assets built from Gramlot develop. The desktop and
+web previews use independent appearance preferences. Account credentials
+and selected repositories stay outside those preferences.
+
+Run tests/settings.mjs with Playwright and GITAPP_DEMO_URL or GITAPP_WEB_URL
+pointing to the corresponding isolated previews.
 
 The standalone Gramlot page at /app/ displays 19 related tables. Install
 the browser extra. This preview is intended for small synthetic datasets.
@@ -20,7 +31,7 @@ proxy. The browser requests read-only transactions. Refresh reloads the
 database. No forge sync, webhook receiver or event worker runs in this app.
 
 Use the navigation to choose a table, filter the grid, select a row and
-follow a link to related records. The mobile selector replaces the sidebar.
+follow a link to related records. On small screens, use the left toolbar opener to show the tree.
 An event marked demo is a seeded record, never a delivery receipt.
 
 ## Separate signed push and Studio adapters
@@ -58,6 +69,16 @@ committed v1 event. Inspect failed rows after five attempts. A superseded
 event must not trigger a build of the old head. For incomplete branch
 changes, reconcile against current. Tag after may be a tag object. Resolve
 and independently verify the target before any release decision.
+
+For Sage, pass `sage_config=Path(".../sage.json")` when constructing GitApp.
+Gitlot exports this file from Esplora repository. It contains a profile and
+a hosts mapping from exact API base URLs to external repository IDs and display
+names. Keep the approved copy under server administration. The worker reads
+it for each delivery and intersects the selected identities with configured
+mirrors and can_read. Missing or empty configuration sends nothing to Sage.
+An invalid file, including a personal profile, fails before delivery. A blocked
+event remains pending. CI ignores this file. This policy covers the Gitlot
+event dispatcher only. It does not configure other indexers or grant access.
 
 Call deliver_one("sage", accept) or deliver_one("ci", accept) on a service
 bound to the respective consumer permissions. Return true from accept only

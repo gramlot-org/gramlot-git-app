@@ -1,0 +1,14 @@
+{
+  "profile": "sage",
+  "hosts": {
+    "https://api.github.com": {
+      "1086216803": "genro-org/genro-bag",
+      "1087908449": "asqueel-org/asqueel",
+      "1104723547": "genro-org/genro-toolbox",
+      "1109170942": "genro-org/genro-routes",
+      "1188595600": "genro-org/genro-builders",
+      "1372651772": "gramlot-org/gramlot",
+      "1374362259": "kajenn-org/kajenn"
+    }
+  }
+}

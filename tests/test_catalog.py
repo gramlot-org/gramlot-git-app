@@ -1,14 +1,20 @@
-from gramlot_git_app.catalog import TABLES, caption, related, read
+from gramlot_git_app.catalog import TABLES, caption, related, read, repository_counts
 from gramlot_git_app.browser_seed import seed
 import psycopg
+import pytest
 from test_model import database  # noqa: F401
 
 
-def test_catalog(database, monkeypatch):  # noqa: F811
+@pytest.fixture(scope="module")
+def catalog_dsn(database):  # noqa: F811
     _, dsn = database
-    monkeypatch.setenv("GITAPP_BROWSER_DSN", dsn)
     with psycopg.connect(dsn) as conn:
         seed(conn)
+    return dsn
+
+
+def test_catalog(catalog_dsn, monkeypatch):
+    monkeypatch.setenv("GITAPP_BROWSER_DSN", catalog_dsn)
     data = read()
     assert len(data) == len(TABLES) == 19
     assert all(data.values())
@@ -40,3 +46,21 @@ def test_hierarchy_respects_hosts_and_unassigned_repositories():
         },
     }
     assert hierarchy(data) == {"o1": ["r1"], "o2": ["r2"], None: ["r3"]}
+
+
+def test_repository_counts(catalog_dsn):
+    dsn = catalog_dsn
+    with psycopg.connect(dsn) as db:
+        db.execute("UPDATE gitapp.pull_request SET merged=true WHERE repository_id='gateway'")
+        db.execute("UPDATE gitapp.pull_request SET state='closed' WHERE repository_id='report'")
+    data = read(dsn)
+    counts = repository_counts(dsn, data)
+    assert counts["gateway"] == (0, 0)
+    assert counts["report"] == (0, 1)
+    assert counts["magazzino"] == (1, 0)
+    assert counts["portale"] == (1, 1)
+    assert repository_counts(dsn, data, live=True) == counts
+    data["git_host"]["Forgejo"]["url"] = "https://other.invalid"
+    mapped = repository_counts(dsn, data, live=True)
+    assert "gateway" not in mapped
+    assert mapped["magazzino"] == (1, 0)

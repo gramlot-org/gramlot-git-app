@@ -6,8 +6,11 @@ import re
 import secrets
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 import psycopg
+
+from .subscriptions import read_config
 
 from .credentials import webhook_secret
 from .revision import SHA, document, git
@@ -101,8 +104,33 @@ def project(db, root, event):
         event["complete"] = False
 
 
+def authenticate(provider, secret, headers, body):
+    prefix = "x-" + provider + "-"
+    digest = hmac.digest(secret.encode(), body, "sha256").hex()
+    signature = headers.get("x-hub-signature-256", "")
+    valid = hmac.compare_digest(signature, "sha256=" + digest)
+    if provider == "forgejo" and not signature:
+        valid = hmac.compare_digest(headers.get("x-forgejo-signature", ""), digest)
+    if not valid:
+        raise PermissionError
+    delivery = headers.get(prefix + "delivery", "")
+    kind = headers.get(prefix + "event")
+    if kind not in ("ping", "push") or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", delivery):
+        raise ValueError
+    data = json.loads(body)
+    return kind, delivery, data
+
+
+def repository_number(data):
+    remote = data["repository"]["id"]
+    if type(remote) is not int or not 0 < remote < 2**63:
+        raise ValueError
+    return remote
+
+
 class GitApp:
-    def __init__(self, dsn, mirrors, can_read):
+    def __init__(self, dsn, mirrors, can_read, *, sage_config=None):
+        self.sage_config = Path(sage_config) if sage_config else None
         self.dsn, self.mirrors, self.can_read = dsn, mirrors, can_read
 
     def receive(self, host, headers, body):
@@ -112,64 +140,57 @@ class GitApp:
             ).fetchone()
             if not row or not row[1] or row[0] not in ("github", "forgejo"):
                 raise PermissionError
-            prefix = "x-" + row[0] + "-"
-            digest = hmac.digest(webhook_secret(row[1]).encode(), body, "sha256").hex()
-            signature = headers.get("x-hub-signature-256", "")
-            valid = hmac.compare_digest(signature, "sha256=" + digest)
-            if row[0] == "forgejo" and not signature:
-                valid = hmac.compare_digest(headers.get("x-forgejo-signature", ""), digest)
-            if not valid:
-                raise PermissionError
-            delivery = headers.get(prefix + "delivery", "")
-            if headers.get(prefix + "event") != "push" or not re.fullmatch(
-                r"[A-Za-z0-9._:-]{1,128}", delivery
-            ):
-                raise ValueError
-            data = json.loads(body)
-            ref, before, after = data["ref"], data["before"], data["after"]
-            remote = data["repository"]["id"]
-            if (
-                type(remote) is not int
-                or not 0 < remote < 2**63
-                or not SHA.fullmatch(before)
-                or not SHA.fullmatch(after)
-                or not isinstance(ref, str)
-                or not ref.startswith(("refs/heads/", "refs/tags/"))
-                or len(ref) > 1024
-                or "\x00" in ref
-                or subprocess.run(["git", "check-ref-format", ref]).returncode
-            ):
-                raise ValueError
-            row = db.execute(
-                """SELECT id::text FROM gitapp.repository WHERE git_host_id=%s AND github_id=%s
-               AND webhook_sync IS TRUE AND inactive IS NOT TRUE""",
-                (host, remote),
-            ).fetchone()
-            if not row or row[0] not in self.mirrors:
-                raise PermissionError
-            repo = row[0]
-            event = dict(
-                version=1,
-                received_at=datetime.now(timezone.utc).isoformat(),
-                event_id=key(),
-                host_id=host,
-                repository_id=repo,
-                delivery_id=delivery,
-                kind="tag" if ref.startswith("refs/tags/") else "push",
-                ref=ref,
-                before=before,
-                after=after,
-                changes=[],
-                complete=False,
-            )
-            inserted = db.execute(
-                """INSERT INTO gitapp.webhook_event
-              (id,git_host_id,repo_id,delivery_id,event,received_at,processing,attempts,normalized)
-              VALUES (%s,%s,%s,%s,'push',now(),'pending',0,%s)
-              ON CONFLICT (git_host_id,delivery_id) DO NOTHING RETURNING id""",
-                (event["event_id"], host, repo, delivery, json.dumps(event)),
-            ).fetchone()
-            return bool(inserted)
+            kind, delivery, data = authenticate(row[0], webhook_secret(row[1]), headers, body)
+            remote = repository_number(data)
+            return self._enqueue(db, host, remote, kind, delivery, data)
+
+    def _enqueue(self, db, host, remote, kind, delivery, data, *, expected=None):
+        row = db.execute(
+            """SELECT id::text FROM gitapp.repository WHERE git_host_id=%s AND github_id=%s
+           AND webhook_sync IS TRUE AND inactive IS NOT TRUE""",
+            (host, remote),
+        ).fetchone()
+        if not row or row[0] not in self.mirrors:
+            raise PermissionError
+        repo = row[0]
+        if expected is not None and repo != expected:
+            raise PermissionError
+        if kind == "ping":
+            # Acknowledge a signed subscription check without queueing work.
+            return False
+        ref, before, after = data["ref"], data["before"], data["after"]
+        if (
+            not SHA.fullmatch(before)
+            or not SHA.fullmatch(after)
+            or not isinstance(ref, str)
+            or not ref.startswith(("refs/heads/", "refs/tags/"))
+            or len(ref) > 1024
+            or "\x00" in ref
+            or subprocess.run(["git", "check-ref-format", ref]).returncode
+        ):
+            raise ValueError
+        event = dict(
+            version=1,
+            received_at=datetime.now(timezone.utc).isoformat(),
+            event_id=key(),
+            host_id=host,
+            repository_id=repo,
+            delivery_id=delivery,
+            kind="tag" if ref.startswith("refs/tags/") else "push",
+            ref=ref,
+            before=before,
+            after=after,
+            changes=[],
+            complete=False,
+        )
+        inserted = db.execute(
+            """INSERT INTO gitapp.webhook_event
+          (id,git_host_id,repo_id,delivery_id,event,received_at,processing,attempts,normalized)
+          VALUES (%s,%s,%s,%s,'push',now(),'pending',0,%s)
+          ON CONFLICT (git_host_id,delivery_id) DO NOTHING RETURNING id""",
+            (event["event_id"], host, repo, delivery, json.dumps(event)),
+        ).fetchone()
+        return bool(inserted)
 
     def process_one(self):
         with psycopg.connect(self.dsn) as db:
@@ -243,20 +264,37 @@ class GitApp:
     def deliver_one(self, consumer, accept):
         """At-least-once delivery. A consumer must deduplicate on event_id."""
         column = {"sage": "sage_sent", "ci": "ci_sent"}[consumer]
+        hosts = {}
+        if consumer == "sage":
+            if self.sage_config is None:
+                return None
+            hosts = read_config(self.sage_config, "sage")
+            if not hosts:
+                return None
         with psycopg.connect(self.dsn) as db:
             row = db.execute(
-                f"""SELECT e.id,e.normalized FROM gitapp.webhook_event e
+                f"""SELECT e.id,e.normalized,rtrim(h.url, '/'),
+                    coalesce(r.github_id::text, 'local:' || r.id::text)
+                FROM gitapp.webhook_event e
                 JOIN gitapp.repository r ON r.id=e.repo_id AND r.git_host_id=e.git_host_id
+                JOIN gitapp.git_host h ON h.id=r.git_host_id
                 WHERE e.processing='ready' AND e.{column} IS NOT TRUE
                 AND r.inactive IS NOT TRUE AND r.webhook_sync IS TRUE
                 AND r.id::text = ANY(%s)
-                AND (%s OR e.normalized::jsonb->>'kind'='push')
+                AND (%s OR (e.normalized::jsonb->>'kind'='push'
+                    AND (%s::jsonb -> rtrim(h.url, '/')) ? coalesce(r.github_id::text, 'local:' || r.id::text)))
                 ORDER BY e.received_at LIMIT 1 FOR UPDATE OF e SKIP LOCKED""",
-                ([repo for repo in self.mirrors if self.can_read(repo)], consumer == "ci"),
+                (
+                    [repo for repo in self.mirrors if self.can_read(repo)],
+                    consumer == "ci",
+                    json.dumps(hosts),
+                ),
             ).fetchone()
             if not row:
                 return None
             event = json.loads(row[1])
+            if consumer == "sage":
+                event.update(host=row[2], external_id=row[3])
             if not self.can_read(event["repository_id"]) or not accept(event):
                 return False
             db.execute(f"UPDATE gitapp.webhook_event SET {column}=true WHERE id=%s", (row[0],))

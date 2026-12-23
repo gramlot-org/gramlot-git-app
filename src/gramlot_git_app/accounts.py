@@ -74,10 +74,10 @@ def prompt(base, remove):
     script = """on run argv
     set target to item 1 of argv
     if item 2 of argv is "remove" then
-        display dialog ("Rimuovere il token per " & target & "?") buttons {"Annulla", "Rimuovi"} default button 1 cancel button 1 with title "Git App"
+        display dialog ("Rimuovere il token per " & target & "?") buttons {"Annulla", "Rimuovi"} default button 1 cancel button 1 with title "Gitlot"
         return "confirmed"
     end if
-    set answer to display dialog ("Token di sola lettura per " & target & return & "Sostituisce il token precedente per questo server.") default answer "" with hidden answer buttons {"Annulla", "Salva"} default button 2 cancel button 1 with title "Git App"
+    set answer to display dialog ("Token di sola lettura per " & target & return & "Sostituisce il token precedente per questo server.") default answer "" with hidden answer buttons {"Annulla", "Salva"} default button 2 cancel button 1 with title "Gitlot"
     return text returned of answer
 end run"""
     try:
@@ -97,7 +97,7 @@ end run"""
 
 def manage(provider, server, operation):
     if not desktop_credentials():
-        raise ConnectionProblem("Usa Git App installata sul Mac.")
+        raise ConnectionProblem("Usa Gitlot installata sul Mac.")
     base = base_url(provider, server)
     from . import onepassword
 

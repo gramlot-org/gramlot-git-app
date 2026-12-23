@@ -1,12 +1,22 @@
-"""Git App, table explorer for an isolated demonstration database."""
+"""Gitlot views for the local archive and connected repositories."""
 
 import json
 
 import psycopg
 from genro_bag import Bag
-from gramlot import source, endpoint
+from gramlot import FramePage, SettingsPane, endpoint, source
 from . import direct, accounts
-from .catalog import GROUPS, TABLES, REFS, LABELS, read, caption, related, hierarchy
+from .catalog import (
+    GROUPS,
+    TABLES,
+    REFS,
+    LABELS,
+    read,
+    caption,
+    related,
+    hierarchy,
+    repository_counts,
+)
 
 
 def route(table, parent="", key=""):
@@ -32,7 +42,7 @@ SECTIONS = (
 )
 
 
-def navigation(nav, data):
+def navigation(nav, data, counts=None):
     nodes = Bag()
     paths = {}
     for i, (owner, repos) in enumerate(hierarchy(data).items()):
@@ -44,14 +54,30 @@ def navigation(nav, data):
             paths[path] = route("organization", "", owner)
         for j, rid in enumerate(repos):
             repo = data["repository"][rid]
-            children.set_item(f"r{j}", None, caption=repo["full_name"].split("/")[-1])
+            attrs = {"caption": repo["full_name"].split("/")[-1]}
+            if counts and rid in counts and any(counts[rid]):
+                attrs["prs"], attrs["issues"] = counts[rid]
+            children.set_item(f"r{j}", None, **attrs)
             paths[f"{path}.r{j}"] = route("repository", "", rid)
         nodes.set_item(path, children, caption=label, badge=len(repos))
+    # Tree search takes a string, including before the first keystroke.
+    nav.dataSetter(".filter", "")
     nav.dataSetter(".nodes", nodes)
     nav.dataSetter(".paths", json.dumps(paths))
+    nav.textbox(
+        variant="search",
+        value="^.filter",
+        live=True,
+        placeholder="Cerca repository",
+        aria_label="Cerca repository",
+        width="100%",
+    )
     nav.tree(
+        searchText="^.filter",
+        navigation=True,
         storepath=".nodes",
         labelAttribute="caption",
+        getLabel="repositoryLabel" if counts is not None else None,
         selectedPath="^.path",
         hideValues=True,
         class_="projecttree",
@@ -134,7 +160,7 @@ def projects(pane, data, owner=None, live=False):
         pane.p("Nessun elemento disponibile.")
 
 
-def repository(pane, data, key, section, live=False):
+def repository(pane, data, key, section, owner_source, revision):
     repo = data["repository"][key]
     owner = repo["organization_id"]
     crumb = pane.div(class_="links")
@@ -147,27 +173,62 @@ def repository(pane, data, key, section, live=False):
         repo["description"] + "  ·  " + repo["git_host_id"] + "  ·  " + repo["default_branch"],
         class_="meta",
     )
-    links = related(data, "repository", key)
-    bar = pane.div(class_="links tabs")
-    for name in direct.RESOURCES if live else SECTIONS:
-        jump(
-            bar,
-            TABLES[name][0] if live else f"{TABLES[name][0]} · {len(links.get(name, []))}",
-            route(name, "repository", key),
-            "jump active" if section == name else "jump",
+    sections = direct.RESOURCES if owner_source else SECTIONS
+    if section not in sections:
+        section = "branch"
+    counts = {} if owner_source else related(data, "repository", key)
+    tabs = pane.tabContainer(
+        selectedPage="^.page",
+        default_selectedPage=section,
+        tabMode="underline",
+        height="max(400px, 100dvh - 238px)",
+    )
+    for name in sections:
+        panel = tabs.contentPane(pageName=name, title=TABLES[name][0], overflow="auto")
+        if not owner_source:
+            panel.set_attr(badge=len(counts.get(name, [])))
+        # Keep the host's workspace authorization, including when embedded in Studio.
+        panel.div().remote(
+            "workspace",
+            state=route(name, "repository", key),
+            owner=owner_source,
+            revision=revision,
+            active="^.page",
+            section=name,
+            _if="active === section",
+            _cachedRemote=True,
+            _waitingMessage="Caricamento…",
         )
-    return links.get(section, [])
 
 
-class Browser:
+class Browser(FramePage):
+    shell_id = "gitlot"
+    datapath = "git"
+    locale = "it-IT"
+
+    has_explorer = False
     database_url = None
     desktop = False
 
     def main(self, root):
-        app = root.main(class_="gitapp", datapath="git")
+        app = root.main(class_="gitapp", datapath=self.datapath)
         app.dataSetter(".route", route("home"))
         app.dataSetter(".revision", 0)
-        app.dataSetter(".owner", "")
+        # Clear the previous repository's choice on navigation, not on refresh.
+        app.dataController("this.SET('.view.page',null)", state="^.route")
+        initial = ""
+        if self.desktop and accounts.desktop_credentials():
+            from pathlib import Path
+            from . import onepassword
+
+            try:
+                if onepassword.reference(accounts.GITHUB, "status"):
+                    initial = direct.MY_ORGS
+                elif (Path.home() / "Library/Application Support/GramlotX/gitapp-use-gh").is_file():
+                    initial = direct.CLI_ORGS
+            except accounts.ConnectionProblem:
+                pass
+        app.dataSetter(".owner", initial)
         app.dataSetter(".draft", "")
         app.dataSetter(".provider", "github")
         app.dataSetter(".server", "")
@@ -176,79 +237,174 @@ class Browser:
         app.dataController("this.SET('.notice','')", provider="^.provider", server="^.server")
         app.dataFormula(
             ".status",
-            "owner ? (owner.startsWith('forgejo|')?'Forgejo':'GitHub')+' · '+owner.split('|').pop() + ' · Sola lettura' : 'Dati dimostrativi · Sola lettura'",
+            "owner==='@gh-cli' ? 'GitHub CLI · Sola lettura' : owner==='@github' ? 'GitHub · Le mie organizzazioni · Sola lettura' : owner ? (owner.startsWith('forgejo|')?'Forgejo':'GitHub')+' · '+owner.split('|').pop() + ' · Sola lettura' : localLabel",
+            localLabel="Archivio locale"
+            if self.desktop and accounts.desktop_credentials()
+            else "Dati dimostrativi · Sola lettura",
             owner="^.owner",
             _init=True,
         )
-        bar = app.header(class_="mast")
-        bar.strong("Git App")
-        bar.span("^.status", class_="status")
-        tools = bar.div(class_="mast-tools", role="toolbar", aria_label="Comandi Git App")
-
-        def command(icon, label, action, **kw):
-            tools.button(
-                icon=icon,
-                title=label,
-                aria_label=label,
-                action=action,
-                variant="quiet",
-                class_="mast-command",
-                **kw,
+        app.dataController(
+            "this.SET('.navClosed',window.matchMedia('(max-width: 720px)').matches)", _onStart=True
+        )
+        app.dataSetter(".chatOpen", False)
+        body = app.framePane(height="100dvh", width="100%")
+        body.top.set_attr(height="46px")
+        bar = body.top.menu(
+            presentation="bar",
+            labelPosition="tooltip",
+            aria_label="Gitlot",
+            icon_size=20,
+            height="46px",
+            class_="gramlot-toolbar-graphite mast",
+        )
+        bar.menuline(
+            caption="Navigazione",
+            icon="panel-left",
+            action="this.SET('.navClosed',!this.GET('.navClosed'))",
+        )
+        brand = bar.menuline(group=True)
+        brand.strong("Gitlot")
+        brand.span("^.status", class_="status")
+        bar.spacer(flex=1)
+        bar.menuline(
+            icon="home",
+            caption="Organizzazioni",
+            action="this.SET('.route',dest)",
+            dest=route("home"),
+        )
+        if self.has_explorer:
+            bar.menuline(
+                icon="search",
+                caption="Esplora repository",
+                action="this.SET('.route',dest)",
+                dest=route("explore"),
             )
-
-        command("home", "Organizzazioni", "this.SET('.route',dest)", dest=route("home"))
-        command("refresh", "Aggiorna", "this.SET('.revision',this.GET('.revision')+1)")
+        bar.menuline(
+            icon="refresh",
+            caption="Aggiorna",
+            action="this.SET('.revision',this.GET('.revision')+1)",
+        )
         if self.desktop:
-            command(
-                "link", "Collega organizzazione", "this.SET('.route',dest)", dest=route("connect")
+            bar.menuline(
+                icon="link",
+                caption="Collega organizzazione",
+                action="this.SET('.route',dest)",
+                dest=route("connect"),
             )
-            app.dataSetter(".chatOpen", False)
-            command(
-                "chat",
-                "Chat LLM",
-                "this.SET('.chatOpen',!this.GET('.chatOpen'))",
-                aria_expanded="^.chatOpen",
-                aria_controls="git-assistant",
-                id="chat-opener",
+        self.settings_window(root, app, bar)
+        if self.desktop:
+            bar.menuline(
+                icon="panel-right",
+                caption="Chat LLM",
+                action="this.SET('.chatOpen',!this.GET('.chatOpen'))",
             )
-        body = app.div(class_="git-body")
-        body.div(class_="work").remote("shell", revision="^.revision", owner="^.owner")
+        if self.has_explorer:
+            self.sync_controls(app)
+        app.dataSetter(".scope", "*")
+        app.dataSetter(".scopeVersion", 0)
+        app.dataController("this.SET('.scope','*')", owner="^.owner")
+        body.center.remote(
+            "shell",
+            revision="^.revision",
+            owner="^.owner",
+            scope="^.scope",
+            scopeVersion="^.scopeVersion",
+        )
         if self.desktop:
             self.chat_panel(body)
 
+    def settings_window(self, root, app, bar):
+        app.dataSetter(".settingsOpen", False)
+        app.dataSetter(".themeGroup", "gitlot-desktop" if self.desktop else "gitlot-web")
+        app.dataController(
+            "const release = gramlot.dom.mountIndexTheme(this.absDatapath('.'));"
+            "gramlot.src.renderer.onDispose(this.parentNode, release);",
+            _onStart=True,
+        )
+        bar.menuline(
+            id="gitlot-settings-button",
+            icon="settings",
+            caption=self._texts()["settings"],
+            checked="^.settingsOpen",
+            action="gramlot_index.indexToggleSettings",
+        )
+        window = root.floatingPane(
+            id="gitlot-settings",
+            title=self._texts()["settings"],
+            datapath=self.datapath,
+            open="^.settingsOpen",
+            width="var(--gramlot-comp-settings-width, 44rem)",
+            height="var(--gramlot-comp-settings-height, 478px)",
+        )
+        window.frame.center.set_attr(padding="12px", overflow="auto")
+        SettingsPane(window.frame.center, page=self)
+
     @source
-    def shell(self, root, revision=0, owner="", **kwargs):
+    def shell(self, root, revision=0, owner="", scope="*", **kwargs):
         try:
             data = (
                 direct.organization(owner, revision)
                 if owner and self.desktop
-                else read(self.database_url)
+                else read(self.database_url, inventory_only=True)
             )
         except direct.ConnectionProblem as error:
-            root.div()
             self.connect(root.div(class_="content", datapath="git"), str(error))
             return
         except psycopg.Error:
             root.p("Archivio non raggiungibile. Riprova con Aggiorna.")
             return
-        nav = root.nav(class_="side", datapath="git")
+        if self.has_explorer:
+            data = self.following(data, scope)
+        layout = root.borderContainer(height="100%", width="100%", datapath="git")
+        nav = layout.contentPane(
+            region="left",
+            width="min(310px, 52vw)",
+            minSize=150,
+            maxSize=480,
+            splitter=True,
+            hidden="^.navClosed",
+            class_="side",
+            overflow="auto",
+        )
         jump(nav, "Organizzazioni", route("home"), "navitem")
-        navigation(nav, data)
+        if self.has_explorer:
+            nav.p(
+                "^git.sync.summary", role="status", class_="meta", hidden="^git.sync.summary:=!{}"
+            )
+        counts = None
+        if self.desktop:
+            try:
+                counts = repository_counts(self.database_url, data, live=bool(owner))
+            except psycopg.Error:
+                counts = {}
+                nav.p("Conteggi locali non disponibili.", class_="note")
+        navigation(nav, data, counts)
+        if counts and any(any(pair) for pair in counts.values()):
+            legend = nav.div(class_="counter-key")
+            legend.span("PR aperte", class_="pr-key")
+            legend.span("Issue aperte", class_="issue-key")
         if owner:
-            nav.p("Lettura diretta via API", class_="meta")
+            nav.p("Repository via API · Conteggi dal database locale", class_="meta")
+            nav.button(
+                "Archivio locale",
+                class_="navitem button--quiet",
+                action="this.SET('git.route',home);this.SET('git.owner','')",
+                home=route("home"),
+            )
             jump(nav, "Cambia organizzazione", route("connect"), "navitem")
         else:
             nav.h3("Archivio")
             jump(nav, "Tutte le tabelle", route("archive"), "navitem")
             jump(nav, "Eventi webhook", route("webhook_event"), "navitem")
-        root.div(class_="content", datapath="git").remote(
-            "workspace", state="^.route", revision=revision, owner=owner
+        layout.contentPane(region="center", class_="content", overflow="auto").remote(
+            "workspace", state="^.route", revision=revision, owner=owner, scope=scope
         )
 
     @endpoint
     def account(self, provider=None, server="", operation=None, **kwargs):
         if not self.desktop:
-            return "Usa Git App sul Mac."
+            return "Usa Gitlot sul Mac."
         try:
             result = accounts.manage(provider, server, operation)
             if operation != "status":
@@ -261,12 +417,25 @@ class Browser:
     def connect(self, pane, error=""):
         pane.h1("Collega organizzazione")
         pane.p(
-            "Lettura diretta via API. I risultati restano in memoria e non modificano le tabelle della demo."
+            "Collega il catalogo in lettura. In Esplora puoi salvare e allineare i repository selezionati sul Mac."
         )
         if error:
             pane.p(error, class_="note")
         if accounts.desktop_credentials():
-            settings = pane.div(class_="connector")
+            pane.h2("Le mie organizzazioni GitHub")
+            for label, mode in (
+                ("Da 1Password", direct.MY_ORGS),
+                ("Da GitHub CLI", direct.CLI_ORGS),
+            ):
+                pane.button(
+                    label,
+                    action="""this.SET('git.route',dest)
+                    if(this.GET('git.owner')===mode)this.SET('git.revision',this.GET('git.revision')+1)
+                    else this.SET('git.owner',mode)""",
+                    dest=route("home"),
+                    mode=mode,
+                )
+            settings = pane.formlet(col_min_width="15rem", class_="settings")
             provider = settings.select(value="^git.provider", lbl="Provider")
             provider.option("GitHub", value="github")
             provider.option("Forgejo", value="forgejo")
@@ -275,7 +444,7 @@ class Browser:
                 live=True,
                 lbl="Server (solo Forgejo)",
                 placeholder="https://git.example.org",
-                width="280px",
+                width="100%",
             )
             pane.h2("Token del server")
             pane.p(
@@ -308,7 +477,7 @@ class Browser:
             pane.p(
                 "Anteprima pubblica GitHub. I token si gestiscono solo nell’app installata sul Mac."
             )
-        form = pane.div(class_="connector")
+        form = pane.formlet(col_min_width="15rem", class_="settings")
         form.textbox(
             value="^git.draft",
             live=True,
@@ -316,7 +485,8 @@ class Browser:
             placeholder="es. gramlot-org",
             width="230px",
         )
-        form.button(
+        actions = pane.div(class_="connector")
+        actions.button(
             "Collega",
             action="""const owner=(this.GET('git.draft')||'').trim().toLowerCase()
             if(!owner){this.SET('git.notice','Inserisci il nome dell’organizzazione.');return}
@@ -327,19 +497,24 @@ class Browser:
             if(source===this.GET('git.owner'))this.SET('git.revision',this.GET('git.revision')+1)
             else this.SET('git.owner',source)""",
         )
-        form.button(
-            "Torna alla demo",
+        actions.button(
+            "Archivio locale" if accounts.desktop_credentials() else "Torna alla demo",
             action="this.SET('git.route',dest);this.SET('git.owner','')",
             dest=route("home"),
         )
 
+    def repository_section(self, owner, revision, repo, table):
+        return direct.section(owner, revision, repo, table), None
+
     @source
-    def workspace(self, root, state=None, revision=0, owner="", **kwargs):
+    def workspace(
+        self, root, state=None, revision=0, owner="", section=None, active=None, **kwargs
+    ):
         try:
             table, parent, key = json.loads(state)
             if (
                 not all(isinstance(v, str) for v in (table, parent, key))
-                or (table not in TABLES and table not in ("home", "archive", "connect"))
+                or (table not in TABLES and table not in ("home", "archive", "connect", "explore"))
                 or (parent and parent not in TABLES)
             ):
                 raise ValueError
@@ -352,7 +527,7 @@ class Browser:
             data = (
                 direct.organization(owner, revision)
                 if owner and self.desktop
-                else read(self.database_url)
+                else read(self.database_url, inventory_only=table in ("home", "explore"))
             )
         except direct.ConnectionProblem as error:
             root.p(str(error))
@@ -361,7 +536,19 @@ class Browser:
             root.p("Archivio non raggiungibile. Riprova con Aggiorna.")
             return
         pane = root.div(datapath="git.view")
+        if self.has_explorer:
+            scope = kwargs.get("scope", "*")
+            if table == "explore":
+                return self.explore(pane, data, owner, revision, scope)
+            if table in ("home", "organization"):
+                data = self.following(data, scope)
+        elif table == "explore":
+            return
         if table == "home":
+            if self.has_explorer and not data["repository"]:
+                pane.h1("Nessun repository seguito")
+                jump(pane, "Esplora repository", route("explore"))
+                return
             return projects(pane, data)
         if table == "archive":
             pane.h1("Tutte le tabelle")
@@ -377,19 +564,28 @@ class Browser:
             table, parent = "branch", "repository"
         title, fields = TABLES[table]
         if parent == "repository" and table in SECTIONS and key in data[parent]:
+            if section is None:
+                return repository(pane, data, key, table, owner, revision)
+            if section != table or active != table:
+                return
+            pane = pane.div(datapath=".sections." + table)
             if owner:
                 try:
-                    data = direct.section(owner, revision, key, table)
+                    data, stamp = self.repository_section(owner, revision, key, table)
+                    pane.p(
+                        f"Archivio locale · {stamp} · fino a 100 righe"
+                        if stamp
+                        else "Prima pagina API · fino a 100 elementi su GitHub e 50 su Forgejo.",
+                        class_="meta",
+                    )
+                except psycopg.Error:
+                    pane.p("Archivio locale non raggiungibile.", class_="note")
+                    return
                 except direct.ConnectionProblem as error:
-                    repository(pane, data, key, table, True)
                     pane.p(str(error), class_="note")
                     return
-            ids = repository(pane, data, key, table, bool(owner))
-            if owner:
-                pane.p(
-                    "Prima pagina API · fino a 100 elementi su GitHub e 50 su Forgejo. Aggiorna per rileggere.",
-                    class_="meta",
-                )
+            ids = related(data, parent, key).get(table, [])
+            fields = [field for field in fields if field != "repository_id"]
         else:
             ids = list(data[table])
             if parent:
@@ -403,6 +599,9 @@ class Browser:
                 jump(head, "← " + caption(data, parent, key), route(parent, "", key))
             if parent or key:
                 jump(head, "Mostra tutti", route(table))
+        self.records(pane, data, table, fields, ids, key, owner, revision)
+
+    def records(self, pane, data, table, fields, ids, key, owner, revision):
         if not ids:
             pane.p("Nessun record disponibile.")
             return
@@ -416,8 +615,11 @@ class Browser:
             }
             rows.set_item("r" + str(i), None, recordkey=rid, **values)
         pane.dataSetter(".rows", rows)
-        pane.dataSetter(".selected", ids[0])
+        # A grid publishes its selection. Never show an unrelated first row
+        # while the user is filtering a multi-record collection.
+        pane.dataSetter(".selected", ids[0] if len(ids) == 1 else None)
         grid = pane.frameGrid(
+            columnFilters=True,
             storepath=".rows",
             rowMode="attributes",
             selectionMode="single",
@@ -428,7 +630,6 @@ class Browser:
             width="100%",
             class_="records",
         )
-        grid.grid.set_attr(columnFilters=True)
         columns = grid.grid.struct()
         for i, field in enumerate(fields[:5]):
             width = (
@@ -443,11 +644,14 @@ class Browser:
                 name=LABELS.get(field, field.replace("_", " ").capitalize()),
                 width=f"{width}px",
             )
-        pane.div(class_="detail").remote(
+        pane.p(
+            "Seleziona una riga per vedere i dettagli.", class_="meta", hidden="^.selected:=!!{}"
+        )
+        pane.div(class_="detail", hidden="^.selected:=!{}").remote(
             "detail",
             table=table,
             record="^.selected",
-            fallback=ids[0],
+            _if="record != null && record !== ''",
             revision=revision,
             owner=owner,
             repo=key,
@@ -462,7 +666,7 @@ class Browser:
             return
         try:
             data = (
-                direct.section(owner, revision, repo, table)
+                self.repository_section(owner, revision, repo, table)[0]
                 if owner and self.desktop
                 else read(self.database_url)
             )
@@ -483,11 +687,12 @@ class Browser:
             group = root.div(class_="links")
             for child, ids in links.items():
                 jump(group, f"{TABLES[child][0]} · {len(ids)}", route(child, table, key))
-        details = root.div(class_="facts")
+        details = root.formlet(col_min_width="210px", gap="16px", class_="facts")
         for field, value in data[table][key].items():
-            item = details.dl()
-            item.dt(LABELS.get(field, field.replace("_", " ").capitalize()))
-            cell = item.dd()
+            cell = details.div(
+                lbl=LABELS.get(field, field.replace("_", " ").capitalize()),
+                overflow_wrap="anywhere",
+            )
             target = REFS.get(field)
             if target and value in data[target] and (not owner or target == "repository"):
                 jump(cell, caption(data, target, value), route(target, "", value))

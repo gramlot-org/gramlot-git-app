@@ -152,12 +152,15 @@ def display(value):
     return str(value).strip()
 
 
-def read(dsn=None):
+def read(dsn=None, *, inventory_only=False):
     result = {}
     with psycopg.connect(dsn or os.environ["GITAPP_BROWSER_DSN"], row_factory=dict_row) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         db.execute("SET LOCAL TIME ZONE 'Europe/Rome'")
         for table, (_, fields) in TABLES.items():
+            if inventory_only and table not in ("git_host", "organization", "repository"):
+                result[table] = {}
+                continue
             pk = PK.get(table, "id")
             columns = sql.SQL(",").join(map(sql.Identifier, dict.fromkeys([pk, *fields])))
             query = sql.SQL("SELECT {} FROM gitapp.{} ORDER BY {}").format(
@@ -204,3 +207,38 @@ def hierarchy(data):
             owner = None
         groups.setdefault(owner, []).append(key)
     return groups
+
+
+def repository_counts(dsn, data, *, live=False):
+    """Read both counters in one snapshot. Match remote IDs only within their API host."""
+    with psycopg.connect(dsn) as db:
+        db.execute("SET TRANSACTION READ ONLY")
+        rows = db.execute("""
+            SELECT r.id, h.type, h.url, r.github_id,
+                   coalesce(p.total, 0), coalesce(i.total, 0)
+            FROM gitapp.repository r
+            JOIN gitapp.git_host h ON h.id = r.git_host_id
+            LEFT JOIN (
+                SELECT repository_id, count(*) AS total FROM gitapp.pull_request
+                WHERE state = 'open' AND merged IS NOT TRUE GROUP BY repository_id
+            ) p ON p.repository_id = r.id
+            LEFT JOIN (
+                SELECT repository_id, count(*) AS total FROM gitapp.issue
+                WHERE state = 'open' GROUP BY repository_id
+            ) i ON i.repository_id = r.id
+        """).fetchall()
+    if not live:
+        return {display(key): (prs, issues) for key, _, _, _, prs, issues in rows}
+
+    by_host = {
+        (kind, url.rstrip("/"), str(external)): (prs, issues)
+        for _, kind, url, external, prs, issues in rows
+        if external is not None
+    }
+    result = {}
+    for key, repo in data["repository"].items():
+        host = data["git_host"][repo["git_host_id"]]
+        identity = host["type"], host["url"].rstrip("/"), repo["github_id"]
+        if identity in by_host:
+            result[key] = by_host[identity]
+    return result

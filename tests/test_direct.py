@@ -48,3 +48,58 @@ def test_direct_scope_refresh_and_types(monkeypatch):
 def test_direct_invalid_org(owner):
     with pytest.raises(direct.ConnectionProblem):
         direct.organization(owner, 0)
+
+
+def test_my_organizations(monkeypatch):
+    from gramlot_git_app import accounts, onepassword
+
+    monkeypatch.setattr(accounts, "desktop_credentials", lambda: False)
+    with pytest.raises(direct.ConnectionProblem):
+        direct.github_tree()
+    monkeypatch.setattr(accounts, "desktop_credentials", lambda: True)
+    monkeypatch.setattr(onepassword, "reference", lambda base: "op://test/git/token")
+    monkeypatch.setattr(onepassword, "resolve", lambda ref: "fixture")
+
+    def fetch(base, path, params, *, token):
+        assert base == accounts.GITHUB and token == "fixture"
+        if path == "user/orgs":
+            return [{"id": 1, "login": "empty"}]
+        assert path == "user/repos" and params["affiliation"] == "organization_member"
+        if params["page"] == 2:
+            return [{"owner": {"type": "User"}}]
+        return [
+            dict(
+                id=i,
+                owner=dict(type="Organization", login="team", id=2),
+                full_name=f"team/r{i}",
+                private=True,
+            )
+            for i in range(100)
+        ]
+
+    monkeypatch.setattr(direct, "fetch", fetch)
+    tree = direct.github_tree()
+    assert list(tree["organization"]) == ["empty", "team"]
+    assert len(tree["repository"]) == 100
+    assert tree["repository"]["1"]["organization_id"] == "team"
+    assert tree["repository"]["1"]["private"] == "Sì"
+
+
+def test_cli_tree_and_branch(monkeypatch):
+    from gramlot_git_app import accounts
+
+    monkeypatch.setattr(accounts, "desktop_credentials", lambda: True)
+
+    def api(path, params):
+        org = dict(id=1, login="alpha", type="Organization")
+        return {
+            "user/orgs": [org],
+            "user/repos": [dict(id=10, owner=org, full_name="alpha/test")],
+            "repos/alpha/test/branches": [dict(name="main", commit={"sha": "abc"})],
+        }[path]
+
+    monkeypatch.setattr(direct, "gh_api", api)
+    result = direct.section(direct.CLI_ORGS, 1000, "10", "branch")
+    assert result["branch"]["0"]["name"] == "main"
+    direct.section.cache_clear()
+    direct.organization.cache_clear()

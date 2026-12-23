@@ -19,10 +19,11 @@ def split(source):
     return base_url(parts[0], parts[1]), parts[2]
 
 
-def fetch(base, path, params=None):
+def fetch(base, path, params=None, *, token=None):
     import httpx
 
-    token = credential(base, "read")
+    if token is None:
+        token = credential(base, "read")
     headers = {"Accept": "application/json", "User-Agent": "Gramlot-Git-App"}
     if token:
         headers["Authorization"] = ("Bearer " if base == GITHUB else "token ") + token
@@ -61,8 +62,104 @@ def project(table, **record):
     return result
 
 
+MY_ORGS = "@github"
+
+
+CLI_ORGS = "@gh-cli"
+
+
+def gh_api(path, params):
+    import json
+    import os
+    import subprocess
+    from urllib.parse import urlencode
+    from . import accounts
+
+    if not accounts.desktop_credentials():
+        raise ConnectionProblem("GitHub CLI è disponibile solo sul Mac.")
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "USER") if k in os.environ}
+    env["GH_PROMPT_DISABLED"] = "1"
+    try:
+        response = subprocess.run(
+            [
+                "/opt/homebrew/bin/gh",
+                "api",
+                "--hostname",
+                "github.com",
+                "--method",
+                "GET",
+                path + "?" + urlencode(params),
+            ],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        return json.loads(response.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ConnectionProblem(
+            "GitHub CLI non disponibile o accesso negato. Verifica gh auth status."
+        ) from None
+
+
+def github_tree(cli=False):
+    from . import accounts, onepassword
+
+    if not accounts.desktop_credentials():
+        raise ConnectionProblem("Apri Gitlot installata sul Mac.")
+    if not cli:
+        ref = onepassword.reference(GITHUB)
+        if not ref:
+            raise ConnectionProblem("Configura 1Password per GitHub.")
+        token = onepassword.resolve(ref)
+
+    def pages(path, **filters):
+        for page in range(1, 101):
+            params = dict(filters, per_page=100, page=page)
+            rows = gh_api(path, params) if cli else fetch(GITHUB, path, params, token=token)
+            yield from rows
+            if len(rows) < 100:
+                return
+        raise ConnectionProblem("Limite di pagine GitHub raggiunto.")
+
+    data = {name: {} for name in TABLES}
+    data["git_host"]["GitHub"] = project(
+        "git_host", description="GitHub", type="github", url=GITHUB
+    )
+    orgs = {org["id"]: org for org in pages("user/orgs")}
+    for item in pages("user/repos", affiliation="organization_member", sort="full_name"):
+        owner = item["owner"]
+        if owner.get("type") != "Organization":
+            continue
+        org = orgs.setdefault(owner["id"], owner)
+        data["repository"][str(item["id"])] = project(
+            "repository",
+            **item,
+            organization_id=org["login"],
+            git_host_id="GitHub",
+            github_id=item["id"],
+        )
+    for org in sorted(orgs.values(), key=lambda o: o["login"].lower()):
+        login = org["login"]
+        data["organization"][login] = project(
+            "organization",
+            login=login,
+            name=org.get("description") or login,
+            github_id=org["id"],
+            git_host_id="GitHub",
+        )
+    if not orgs:
+        raise ConnectionProblem(
+            "Nessuna organizzazione visibile. Controlla i permessi del token GitHub."
+        )
+    return data
+
+
 @lru_cache(maxsize=12)
 def organization(source, revision):
+    if source in (MY_ORGS, CLI_ORGS):
+        return github_tree(source == CLI_ORGS)
     base, owner = split(source)
     host = "GitHub" if base == GITHUB else base.removeprefix("https://").removesuffix("/api/v1")
     if not isinstance(owner, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", owner):
@@ -120,7 +217,8 @@ def section(owner, revision, repo_id, table):
     params = {"per_page": 100} if base == GITHUB else {"limit": 50}
     if table in ("issue", "pull_request"):
         params["state"] = "all"
-    items = fetch(base, f"repos/{name}/{RESOURCES[table]}", params)
+    path = f"repos/{name}/{RESOURCES[table]}"
+    items = gh_api(path, params) if owner == CLI_ORGS else fetch(base, path, params)
     rows = {}
     for i, item in enumerate(items):
         if table == "issue" and item.get("pull_request") is not None:

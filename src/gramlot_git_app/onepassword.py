@@ -83,16 +83,16 @@ def resolve(ref):
 
 def configure(base, remove=False):
     if not desktop_credentials():
-        raise ConnectionProblem("Usa Git App installata sul Mac.")
+        raise ConnectionProblem("Usa Gitlot installata sul Mac.")
     if not remove:
         binary()
     script = """on run argv
     set target to item 1 of argv
     if item 2 of argv is "remove" then
-        display dialog ("Scollegare 1Password per " & target & "? Il token locale, se presente, tornerà attivo.") buttons {"Annulla", "Scollega"} default button 1 cancel button 1 with title "Git App"
+        display dialog ("Scollegare 1Password per " & target & "? Il token locale, se presente, tornerà attivo.") buttons {"Annulla", "Scollega"} default button 1 cancel button 1 with title "Gitlot"
         return "confirmed"
     end if
-    set answer to display dialog ("Riferimento 1Password per " & target & return & "Incolla solo op://cassaforte/elemento/campo. Il token sarà inviato a questo server.") default answer "" buttons {"Annulla", "Collega"} default button 2 cancel button 1 with title "Git App"
+    set answer to display dialog ("Riferimento 1Password per " & target & return & "Incolla solo op://cassaforte/elemento/campo. Il token sarà inviato a questo server.") default answer "" buttons {"Annulla", "Collega"} default button 2 cancel button 1 with title "Gitlot"
     return text returned of answer
 end run"""
     try:
