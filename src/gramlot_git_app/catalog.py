@@ -1,5 +1,6 @@
 """Read-only, explicit projection of gitapp. No raw payloads or credential fields."""
 
+import json
 import os
 from collections import defaultdict
 
@@ -169,6 +170,114 @@ def read(dsn=None, *, inventory_only=False):
             rows = db.execute(query)
             result[table] = {display(row[pk]): {f: display(row[f]) for f in fields} for row in rows}
     return result
+
+
+def check_table(table):
+    if table not in TABLES:
+        raise ValueError(f"Unknown table: {table}. Use git_tables")
+    return PK.get(table, "id"), TABLES[table][1]
+
+
+def plain(value):
+    """A value for the API and MCP: text is trimmed and dates use ISO 8601."""
+    if isinstance(value, str):
+        return value.strip()
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def counts(dsn):
+    with psycopg.connect(dsn) as db:
+        return {
+            table: db.execute(
+                sql.SQL("SELECT count(*) FROM gitapp.{}").format(sql.Identifier(table))
+            ).fetchone()[0]
+            for table in TABLES
+        }
+
+
+def select(dsn, table, query="", repository="", limit=50, offset=0):
+    """One page of records, with the total of the same filter."""
+    pk, fields = check_table(table)
+    limit, offset = max(1, min(200, limit)), max(0, offset)
+    columns = list(dict.fromkeys([pk, *fields]))
+    names = sql.SQL(",").join(map(sql.Identifier, columns))
+    where, values = [sql.SQL("TRUE")], []
+    if query.strip():
+        where.append(sql.SQL("strpos(lower(concat_ws(' ',{})),lower(%s))>0").format(names))
+        values.append(query.strip())
+    if repository:
+        link = next((f for f in columns if REFS.get(f) == "repository"), None)
+        if table == "repository":
+            link = pk
+        if link is None:
+            raise ValueError(f"{table} has no repository")
+        where.append(sql.SQL("{}=%s").format(sql.Identifier(link)))
+        values.append(repository)
+    source = sql.SQL("FROM gitapp.{} WHERE {}").format(
+        sql.Identifier(table), sql.SQL(" AND ").join(where)
+    )
+    recent = [f for f in ("received_at", "author_date", "pushed_at", "number") if f in columns]
+    order = (
+        sql.SQL("{} DESC NULLS LAST,").format(sql.Identifier(recent[0])) if recent else sql.SQL("")
+    )
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        total = db.execute(sql.SQL("SELECT count(*) AS total ") + source, values).fetchone()[
+            "total"
+        ]
+        rows = db.execute(
+            sql.SQL("SELECT {} {} ORDER BY {}{} LIMIT %s OFFSET %s").format(
+                names, source, order, sql.Identifier(pk)
+            ),
+            [*values, limit, offset],
+        ).fetchall()
+    records = [{name: plain(value) for name, value in row.items()} for row in rows]
+    return dict(table=table, key=pk, total=total, limit=limit, offset=offset, records=records)
+
+
+def record(dsn, table, key):
+    """One record and the number of records that point to it."""
+    pk, fields = check_table(table)
+    columns = sql.SQL(",").join(map(sql.Identifier, dict.fromkeys([pk, *fields])))
+    links = {}
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = db.execute(
+            sql.SQL("SELECT {} FROM gitapp.{} WHERE {}=%s").format(
+                columns, sql.Identifier(table), sql.Identifier(pk)
+            ),
+            (key,),
+        ).fetchone()
+        if not row:
+            raise LookupError(f"Unknown record in {table}: {key}")
+        for child, (_, names) in TABLES.items():
+            points = [f for f in names if REFS.get(f) == table]
+            if points:
+                total = db.execute(
+                    sql.SQL("SELECT count(*) AS total FROM gitapp.{} WHERE {}").format(
+                        sql.Identifier(child),
+                        sql.SQL(" OR ").join(
+                            sql.SQL("{}=%s").format(sql.Identifier(f)) for f in points
+                        ),
+                    ),
+                    [key] * len(points),
+                ).fetchone()["total"]
+                if total:
+                    links[child] = total
+    values = {name: plain(value) for name, value in row.items()}
+    return dict(table=table, key=key, record=values, related=links)
+
+
+def event(dsn, key):
+    """One webhook event, without its raw payload."""
+    result = record(dsn, "webhook_event", key)["record"]
+    with psycopg.connect(dsn) as db:
+        text = db.execute(
+            "SELECT normalized FROM gitapp.webhook_event WHERE id=%s", (key,)
+        ).fetchone()[0]
+    data = json.loads(text) if text else {}
+    names = ("kind", "action", "number", "title", "ref", "before", "after", "current", "superseded", "complete", "changes")
+    return result | {name: data[name] for name in names if name in data}
 
 
 def caption(data, table, key):

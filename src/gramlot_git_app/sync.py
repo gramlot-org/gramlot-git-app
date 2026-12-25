@@ -64,7 +64,8 @@ def _ref(item, field):
 
 
 def _tickets(db, table, rows, host, repo, users):
-    ids = []
+    """Write issues or pull requests. Return the forge ID and the local ID of each one."""
+    ids = {}
     for item in rows:
         if table == "issue" and item.get("pull_request") is not None:
             continue
@@ -93,8 +94,7 @@ def _tickets(db, table, rows, host, repo, users):
                 extra[end + "_sha"] = _ref(item, end)
         else:
             extra["state_reason"] = item.get("state_reason")
-        ids.append(item["id"])
-        _upsert(
+        ids[item["id"]] = _upsert(
             db,
             table,
             ("git_host_id", "github_id"),
@@ -112,14 +112,50 @@ def _tickets(db, table, rows, host, repo, users):
             github_closed_at=item.get("closed_at"),
             **extra,
         )
-    # A transferred or removed ticket is no longer open here. Keep its references.
+    return ids
+
+
+def _retire(db, table, repo, ids):
+    """A transferred or removed ticket is no longer open here. Keep its references."""
     db.execute(
         sql.SQL(
             "UPDATE gitapp.{} SET state=NULL WHERE repository_id=%s AND state='open' "
             "AND github_id IS NOT NULL AND NOT (github_id=ANY(%s::bigint[]))"
         ).format(sql.Identifier(table)),
-        (repo, ids),
+        (repo, list(ids)),
     )
+
+
+def save_ticket(db, event):
+    """Write the issue or the pull request of one webhook event."""
+    table, host, repo = event["kind"], event["host_id"], event["repository_id"]
+    item = event.pop("item")
+    event.update(number=item["number"], title=item["title"])
+    if event["action"] in ("deleted", "transferred"):
+        db.execute(
+            sql.SQL("UPDATE gitapp.{} SET state=NULL WHERE git_host_id=%s AND github_id=%s").format(
+                sql.Identifier(table)
+            ),
+            (host, item["id"]),
+        )
+        return
+    # Deliveries can arrive in another order. An older one must not undo a newer one.
+    if db.execute(
+        sql.SQL(
+            "SELECT 1 FROM gitapp.{} WHERE git_host_id=%s AND github_id=%s "
+            "AND github_updated_at > %s::timestamptz"
+        ).format(sql.Identifier(table)),
+        (host, item["id"], item["updated_at"]),
+    ).fetchone():
+        event["superseded"] = True
+        return
+    for local in _tickets(db, table, [item], host, repo, {}).values():
+        db.execute(
+            sql.SQL("UPDATE gitapp.webhook_event SET {}=%s WHERE id=%s").format(
+                sql.Identifier(table + "_id")
+            ),
+            (local, event["event_id"]),
+        )
 
 
 def _history(db, repo, branches, history, default, now):
@@ -230,13 +266,16 @@ def _write(dsn, base, info, branches, pulls, issues, history):
             },
         )
         users = {}
-        _tickets(db, "pull_request", pulls, host, repo, users)
-        _tickets(db, "issue", issues, host, repo, users)
-        _history(db, repo, branches, history, info["default_branch"], now)
+        for table, rows in (("pull_request", pulls), ("issue", issues)):
+            _retire(db, table, repo, _tickets(db, table, rows, host, repo, users))
+        if history is not None:
+            _history(db, repo, branches, history, info["default_branch"], now)
 
 
-def sync_repository(dsn, base, rid, name, request):
-    """Read pinned histories before opening the write transaction."""
+def sync_repository(dsn, base, rid, name, request, *, mirrored=False):
+    """Read pinned histories before opening the write transaction.
+
+    With ``mirrored``, the branches and the commits come from the mirror, not from the API."""
     if not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", name) or any(
         part in (".", "..") for part in name.split("/")
     ):
@@ -250,9 +289,11 @@ def sync_repository(dsn, base, rid, name, request):
     def pages(resource, **kw):
         return _pages(request, path + "/" + resource, github, **kw)
 
-    branches = list(pages("branches"))
     pulls = list(pages("pulls", state="all"))
     issues = list(pages("issues", state="all"))
+    if mirrored:
+        return _write(dsn, base, info, None, pulls, issues, None)
+    branches = list(pages("branches"))
     with psycopg.connect(dsn) as db:
         previous = dict(
             db.execute(

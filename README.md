@@ -14,10 +14,10 @@ and selected repositories stay outside those preferences.
 Run tests/settings.mjs with Playwright and GITAPP_DEMO_URL or GITAPP_WEB_URL
 pointing to the corresponding isolated previews.
 
-The standalone Gramlot page at /app/ displays 19 related tables. Install
-the browser extra. This preview is intended for small synthetic datasets.
-It loads the projected fields in memory on each request. It has no login.
-Do not expose real repository data or credentials through this preview.
+The Kajenn application at /git/ displays 19 related tables. Install the
+browser extra. The page loads the projected fields in memory on each request.
+The local server listens on 127.0.0.1 and has no login. It gives the local
+person each operation. Do not put it behind a public address.
 
 Use a fresh isolated PostgreSQL cluster on a private Unix socket. Create an
 empty database named gitapp_preview. With GITAPP_BROWSER_DSN pointing at
@@ -26,15 +26,46 @@ The initializer refuses an existing gitapp schema. Its adm.user is a stub.
 
 Create a separate login with USAGE on schema gitapp and SELECT on its tables
 only. Set GITAPP_BROWSER_DSN for the web process to this reader login.
-Run python -m gramlot_git_app.browser --port 8179 behind the local development
-proxy. The browser requests read-only transactions. Refresh reloads the
-database. No forge sync, webhook receiver or event worker runs in this app.
+Run python -m gramlot_git_app.browser --port 8179 --demo. The pages read in
+read-only transactions. Refresh reads the database again.
+
+To use a provisioned Sage profile, set GITLOT_SAGE_DSN, SAGE_PROFILE and
+SAGE_MIRRORS. Omit --demo. The server then also mounts the webhook ingress.
 
 Use the navigation to choose a table, filter the grid, select a row and
 follow a link to related records. On small screens, use the left toolbar opener to show the tree.
 An event marked demo is a seeded record, never a delivery receipt.
 
-## Separate signed push and Studio adapters
+## Commands: HTTP API and MCP
+
+`gramlot_git_app.application.GitApplication` offers the same operations to the
+pages, to the HTTP API and to MCP. The OpenAPI document is at
+`/git/_meta/api/schema_json`. The MCP endpoint is at `/git/_meta/mcp`.
+
+| Tag | Operations |
+| --- | --- |
+| `git_read` | git_tables, git_records, git_record, git_event, git_changes, git_source |
+| `git_write` | git_event_retry, git_process, git_repository_update, git_sync |
+
+The host site gives the tags to each identity. A caller without a tag does not
+see the operations of that tag and cannot call them. A write operation changes
+the Git app database or its mirrors. It never writes to a Git server.
+
+## Data from the clone and the webhooks
+
+1. The first load copies all the branches and commits from the mirror clone. It makes no API call.
+2. Each push event fetches the mirror. The app then copies the branches that moved.
+3. Each `issues` and `pull_request` event updates one record. An older event does not replace newer data.
+
+`git_sync` loads one repository again. It reads the branches and commits from the
+mirror. It reads only the issues and pull requests from the API, 100 on each call.
+Use it for the first load of issues and pull requests, or for a repair.
+Without a token, GitHub permits 60 calls each hour. For more, set `token_ref` on the
+host and give the token in `GITAPP_TOKEN_<REF>`.
+
+A deleted branch is removed from the database. Its commits stay readable.
+
+## Signed webhook ingress
 
 Python 3.12+, Git with SHA-1 repositories, Asqueel 0.10.2 or newer and
 PostgreSQL are required. The host supplies adm.user.id (22 characters).
@@ -51,17 +82,19 @@ a mirror path or remote URL from the request.
 
 ```python
 from gramlot_git_app.push import GitApp
-from gramlot_git_app.web import StudioGit, Webhook
+from gramlot_git_app.application import GitApplication, GitHooks
 
 service = GitApp(dsn, mirrors, can_read)
-ingress = Webhook(service)
-private_routes = StudioGit(service, studio_app, source_url="/app/source")
+apps.application(code="git", mount="git", app_class=GitApplication, service=service).request(body="raw")
+apps.application(code="hooks", mount="hooks", app_class=GitHooks, service=service).request(body="raw")
 ```
+
+`apps` is the applications section of the Kajenn configuration.
 
 Expose only the ingress to the forge. POST /hooks/{git_host_id} accepts
 JSON push bodies up to 2 MiB, GitHub or Forgejo event and delivery headers,
 and a SHA-256 signature over the raw body. A 202 queues work, 200 acknowledges
-a duplicate. Use HTTPS and keep the ingress separate from Studio.
+a duplicate. Use HTTPS and expose only the exact hook paths.
 
 Run process_one() in a background worker with bounded polling and backoff.
 None indicates no work, False indicates a failed attempt, and a dict is the
@@ -86,11 +119,9 @@ after durable receipt. Use a short timeout and deduplicate by event_id.
 False or an exception leaves the delivery unacknowledged. Sage receives
 branch events only. No deployment or external consumer is configured here.
 
-Mount private_routes inside Studio authentication. Bind can_read(repo_id)
-to the current principal, and recheck permissions on every read. Do not share
-a principal-bound instance among users. /git/ links to the configured view.
-GET /git/source and source(repository_id, sha, path, line=1) return the
-same document. Only known commits, regular UTF-8 files up to 512 KiB and
+Bind can_read(repo_id) to the repositories of the site. The service checks it
+on every read. `git_source` and source(repository_id, sha, path, line=1) return
+the same document. Only known commits, regular UTF-8 files up to 512 KiB and
 one-based lines are supported. Git object retention depends on the mirror.
 
 ## Local verification

@@ -3,24 +3,25 @@
 import hmac
 import json
 import re
-import secrets
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
 
-from .subscriptions import read_config
-
+from . import mirror, sync
 from .credentials import webhook_secret
+from .mirror import key
 from .revision import SHA, document, git
+from .subscriptions import read_config
 
 ZERO = "0" * 40
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
-
-def key():
-    return secrets.token_urlsafe(16)
+TICKETS = {"issues": "issue", "pull_request": "pull_request"}  # event: table
+TICKET = (
+    "id number state title body html_url created_at updated_at closed_at state_reason "
+    "merged merged_at draft merge_commit_sha"
+).split()
 
 
 def changes(root, before, after):
@@ -41,21 +42,22 @@ def changes(root, before, after):
     return result
 
 
-def project(db, root, event):
-    repo, ref = event["repository_id"], event["ref"]
-    # One writer per dedicated mirror. Never derive a remote URL from a webhook.
+def lock(db, repo, host=None):
+    """One writer per dedicated mirror. The lock ends with the transaction."""
     if not db.execute(
-        """SELECT id FROM gitapp.repository WHERE id=%s AND git_host_id=%s
+        """SELECT id FROM gitapp.repository WHERE id=%s AND git_host_id=coalesce(%s,git_host_id)
         AND webhook_sync IS TRUE AND inactive IS NOT TRUE FOR UPDATE""",
-        (repo, event["host_id"]),
+        (repo, host),
     ).fetchone():
         raise PermissionError
-    if (
-        git(root, "rev-parse", "--is-bare-repository").strip() != b"true"
-        or git(root, "config", "--get", "remote.origin.mirror").strip() != b"true"
-    ):
-        raise PermissionError
-    git(root, "fetch", "--atomic", "--prune", "origin")
+
+
+def project(db, root, event):
+    """Fetch the mirror, then copy its branches and commits."""
+    repo, ref = event["repository_id"], event["ref"]
+    lock(db, repo, event["host_id"])
+    mirror.fetch(root)
+    mirror.save(db, root, repo)
     head = git(root, "for-each-ref", "--format=%(refname) %(objectname)", ref).decode()
     current = dict(row.split(" ", 1) for row in head.splitlines()).get(ref, ZERO)
     event["current"] = current
@@ -68,40 +70,43 @@ def project(db, root, event):
                 git(root, "rev-parse", "--verify", after + "^{commit}").decode().strip()
             )
         return
-    name = ref.removeprefix("refs/heads/")
-    if current != ZERO:
-        git(root, "cat-file", "-e", current + "^{commit}")
-        db.execute(
-            """INSERT INTO gitapp.branch (id,repository_id,name,commit_sha,pushed_at)
-          VALUES (%s,%s,%s,%s,now()) ON CONFLICT (repository_id,name)
-          DO UPDATE SET commit_sha=excluded.commit_sha,pushed_at=now()""",
-            (key(), repo, name, current),
-        )
-    else:
-        db.execute(
-            "UPDATE gitapp.branch SET commit_sha=NULL WHERE repository_id=%s AND name=%s",
-            (repo, name),
-        )
+    db.execute(
+        "UPDATE gitapp.branch SET pushed_at=now() WHERE repository_id=%s AND name=%s",
+        (repo, ref.removeprefix("refs/heads/")),
+    )
+    db.execute("UPDATE gitapp.repository SET pushed_at=now() WHERE id=%s", (repo,))
     if after != current:
         return
-    if after != ZERO:
-        db.execute(
-            """INSERT INTO gitapp."commit" (id,repository_id,sha)
-            VALUES (%s,%s,%s) ON CONFLICT (repository_id,sha) DO NOTHING""",
-            (key(), repo, after),
-        )
-        db.execute(
-            """INSERT INTO gitapp.branch_commit (id,branch_id,commit_id)
-          SELECT %s,b.id,c.id FROM gitapp.branch b JOIN gitapp."commit" c USING(repository_id)
-          WHERE b.repository_id=%s AND b.name=%s AND c.sha=%s ON CONFLICT DO NOTHING""",
-            (key(), repo, name, after),
-        )
     try:
         event["changes"] = changes(root, event["before"], after)
         event["complete"] = True
     except (subprocess.CalledProcessError, UnicodeDecodeError):
         # Old objects may be missing after a force push. Consumers must rescan.
         event["complete"] = False
+
+
+def ticket(data, kind):
+    """The parts of an issue or a pull request that the database keeps."""
+    item = data[{"issues": "issue"}.get(kind, kind)]
+    result = {
+        name: value.replace("\x00", "") if isinstance(value, str) else value
+        for name in TICKET
+        if (value := item.get(name)) is None or isinstance(value, (str, int))
+    }
+    if any(type(result[name]) is not int for name in ("id", "number")) or not (
+        result["state"] in ("open", "closed") and result["title"] and result["updated_at"]
+    ):
+        raise ValueError
+    for name, fields in (
+        ("user", ("id", "login", "username", "type")),
+        ("head", ("ref", "sha")),
+        ("base", ("ref", "sha")),
+    ):
+        if item.get(name):
+            result[name] = {field: item[name].get(field) for field in fields}
+    if item.get("pull_request") is not None:
+        result["pull_request"] = {}
+    return result
 
 
 def authenticate(provider, secret, headers, body):
@@ -115,7 +120,9 @@ def authenticate(provider, secret, headers, body):
         raise PermissionError
     delivery = headers.get(prefix + "delivery", "")
     kind = headers.get(prefix + "event")
-    if kind not in ("ping", "push") or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", delivery):
+    if kind not in ("ping", "push", *TICKETS) or not re.fullmatch(
+        r"[A-Za-z0-9._:-]{1,128}", delivery
+    ):
         raise ValueError
     data = json.loads(body)
     return kind, delivery, data
@@ -158,6 +165,20 @@ class GitApp:
         if kind == "ping":
             # Acknowledge a signed subscription check without queueing work.
             return False
+        if kind in TICKETS:
+            action = data["action"]
+            if not isinstance(action, str) or not re.fullmatch("[a-z_]{1,64}", action):
+                raise ValueError
+            return self._queue(
+                db,
+                host,
+                repo,
+                delivery,
+                kind,
+                kind=TICKETS[kind],
+                action=action,
+                item=ticket(data, kind),
+            )
         ref, before, after = data["ref"], data["before"], data["after"]
         if (
             not SHA.fullmatch(before)
@@ -169,13 +190,12 @@ class GitApp:
             or subprocess.run(["git", "check-ref-format", ref]).returncode
         ):
             raise ValueError
-        event = dict(
-            version=1,
-            received_at=datetime.now(timezone.utc).isoformat(),
-            event_id=key(),
-            host_id=host,
-            repository_id=repo,
-            delivery_id=delivery,
+        return self._queue(
+            db,
+            host,
+            repo,
+            delivery,
+            "push",
             kind="tag" if ref.startswith("refs/tags/") else "push",
             ref=ref,
             before=before,
@@ -183,14 +203,48 @@ class GitApp:
             changes=[],
             complete=False,
         )
+
+    def _queue(self, db, host, repo, delivery, name, **content):
+        event = dict(
+            version=1,
+            received_at=datetime.now(timezone.utc).isoformat(),
+            event_id=key(),
+            host_id=host,
+            repository_id=repo,
+            delivery_id=delivery,
+            **content,
+        )
         inserted = db.execute(
             """INSERT INTO gitapp.webhook_event
-          (id,git_host_id,repo_id,delivery_id,event,received_at,processing,attempts,normalized)
-          VALUES (%s,%s,%s,%s,'push',now(),'pending',0,%s)
+          (id,git_host_id,repo_id,delivery_id,event,action,received_at,processing,attempts,normalized)
+          VALUES (%s,%s,%s,%s,%s,%s,now(),'pending',0,%s)
           ON CONFLICT (git_host_id,delivery_id) DO NOTHING RETURNING id""",
-            (event["event_id"], host, repo, delivery, json.dumps(event)),
+            (
+                event["event_id"],
+                host,
+                repo,
+                delivery,
+                name,
+                content.get("action"),
+                json.dumps(event),
+            ),
         ).fetchone()
         return bool(inserted)
+
+    def load(self, repository_id):
+        """Fetch one mirror and copy its branches and commits. Return the branches that moved."""
+        with psycopg.connect(self.dsn) as db:
+            lock(db, repository_id)
+            root = self.mirrors[repository_id]
+            mirror.fetch(root)
+            return mirror.save(db, root, repository_id)
+
+    def _project(self, db, event):
+        if event["kind"] in TICKETS.values():
+            lock(db, event["repository_id"], event["host_id"])
+            sync.save_ticket(db, event)
+        else:
+            project(db, self.mirrors[event["repository_id"]], event)
 
     def process_one(self):
         with psycopg.connect(self.dsn) as db:
@@ -202,8 +256,8 @@ class GitApp:
             event = json.loads(row[1])
             try:
                 with db.transaction():
-                    project(db, self.mirrors[event["repository_id"]], event)
-            except (OSError, subprocess.SubprocessError, KeyError):
+                    self._project(db, event)
+            except (OSError, subprocess.SubprocessError, KeyError, psycopg.DataError):
                 db.execute(
                     """UPDATE gitapp.webhook_event SET attempts=attempts+1,
                  processing=CASE WHEN attempts>=4 THEN 'failed' ELSE 'pending' END WHERE id=%s""",
@@ -239,7 +293,8 @@ class GitApp:
         with psycopg.connect(self.dsn) as db:
             rows = db.execute(
                 """SELECT e.normalized FROM gitapp.webhook_event e JOIN gitapp.repository r
-              ON r.id=e.repo_id AND r.git_host_id=e.git_host_id WHERE e.processing='ready'
+              ON r.id=e.repo_id AND r.git_host_id=e.git_host_id
+              WHERE e.processing='ready' AND e.event='push'
               AND r.inactive IS NOT TRUE AND r.id::text = ANY(%s) ORDER BY e.received_at DESC LIMIT 50""",
                 ([repo for repo in self.mirrors if self.can_read(repo)],),
             ).fetchall()
@@ -278,7 +333,7 @@ class GitApp:
                 FROM gitapp.webhook_event e
                 JOIN gitapp.repository r ON r.id=e.repo_id AND r.git_host_id=e.git_host_id
                 JOIN gitapp.git_host h ON h.id=r.git_host_id
-                WHERE e.processing='ready' AND e.{column} IS NOT TRUE
+                WHERE e.processing='ready' AND e.event='push' AND e.{column} IS NOT TRUE
                 AND r.inactive IS NOT TRUE AND r.webhook_sync IS TRUE
                 AND r.id::text = ANY(%s)
                 AND (%s OR (e.normalized::jsonb->>'kind'='push'

@@ -105,6 +105,26 @@ def navigation(nav, data, counts=None):
     )
 
 
+def project(card, data, rid, live=False):
+    repo = data["repository"][rid]
+    card.span(
+        ("Privato" if repo["private"] == "Sì" else "Pubblico" if repo["private"] == "No" else "—")
+        + "  ·  "
+        + repo["default_branch"],
+        class_="meta",
+    )
+    jump(card, repo["full_name"].split("/")[-1], route("repository", "", rid), "projectname")
+    card.p(repo["description"])
+    links = related(data, "repository", rid)
+    bar = card.div(class_="links")
+    for name in SECTIONS[:3]:
+        jump(
+            bar,
+            TABLES[name][0] if live else f"{TABLES[name][0]} · {len(links.get(name, []))}",
+            route(name, "repository", rid),
+        )
+
+
 def projects(pane, data, owner=None, live=False):
     groups = hierarchy(data)
     if owner is not None and owner not in data["organization"]:
@@ -131,32 +151,14 @@ def projects(pane, data, owner=None, live=False):
             card.p(org["name"])
             jump(card, f"Repository · {len(groups[rid])}", route("organization", "", rid))
         else:
-            repo = data["repository"][rid]
-            card.span(
-                (
-                    "Privato"
-                    if repo["private"] == "Sì"
-                    else "Pubblico"
-                    if repo["private"] == "No"
-                    else "—"
-                )
-                + "  ·  "
-                + repo["default_branch"],
-                class_="meta",
-            )
-            jump(
-                card, repo["full_name"].split("/")[-1], route("repository", "", rid), "projectname"
-            )
-            card.p(repo["description"])
-            links = related(data, "repository", rid)
-            bar = card.div(class_="links")
-            for name in SECTIONS[:3]:
-                jump(
-                    bar,
-                    TABLES[name][0] if live else f"{TABLES[name][0]} · {len(links.get(name, []))}",
-                    route(name, "repository", rid),
-                )
-    if not items:
+            project(card, data, rid, live)
+    alone = groups.get(None, []) if owner is None else []
+    if alone:
+        pane.h2(f"Repository senza organizzazione · {len(alone)}")
+        cards = pane.div(class_="projects")
+        for rid in alone:
+            project(cards.div(class_="project"), data, rid, live)
+    if not items and not alone:
         pane.p("Nessun elemento disponibile.")
 
 
@@ -201,6 +203,9 @@ def repository(pane, data, key, section, owner_source, revision):
         )
 
 
+VIEWS = ("home", "archive", "connect", "explore", "changes", "source")
+
+
 class Browser(FramePage):
     shell_id = "gitlot"
     datapath = "git"
@@ -209,6 +214,10 @@ class Browser(FramePage):
     has_explorer = False
     database_url = None
     desktop = False
+    demo = True
+    # The host application, when it offers the commands of this archive.
+    operations = None
+    can_write = False
 
     def main(self, root):
         app = root.main(class_="gitapp", datapath=self.datapath)
@@ -240,7 +249,9 @@ class Browser(FramePage):
             "owner==='@gh-cli' ? 'GitHub CLI · Sola lettura' : owner==='@github' ? 'GitHub · Le mie organizzazioni · Sola lettura' : owner ? (owner.startsWith('forgejo|')?'Forgejo':'GitHub')+' · '+owner.split('|').pop() + ' · Sola lettura' : localLabel",
             localLabel="Archivio locale"
             if self.desktop and accounts.desktop_credentials()
-            else "Dati dimostrativi · Sola lettura",
+            else "Dati dimostrativi · Sola lettura"
+            if self.demo
+            else "Archivio del server",
             owner="^.owner",
             _init=True,
         )
@@ -293,6 +304,8 @@ class Browser(FramePage):
                 dest=route("connect"),
             )
         self.settings_window(root, app, bar)
+        if self.operations:
+            app.span("^.notice", role="status", class_="notice", hidden="^.notice:=!{}")
         if self.desktop:
             bar.menuline(
                 icon="panel-right",
@@ -397,9 +410,83 @@ class Browser(FramePage):
             nav.h3("Archivio")
             jump(nav, "Tutte le tabelle", route("archive"), "navitem")
             jump(nav, "Eventi webhook", route("webhook_event"), "navitem")
+            if self.operations:
+                jump(nav, "File modificati", route("changes"), "navitem")
         layout.contentPane(region="center", class_="content", overflow="auto").remote(
             "workspace", state="^.route", revision=revision, owner=owner, scope=scope
         )
+
+    def command(self, pane, label, operation, **arguments):
+        """A button for the run_command endpoint of the page. It then reads the archive again."""
+        pane.button(label, disabled="^git.busy").dataRpc(
+            "run_command",
+            operation=operation,
+            arguments=json.dumps(arguments),
+            result_path="git.notice",
+            _onCalling="this.SET('git.busy',true);this.SET('git.notice','Operazione in corso…')",
+            _onResult="this.SET('git.busy',false);this.SET('git.revision',this.GET('git.revision')+1)",
+            _onError="this.SET('git.busy',false);this.SET('git.notice','Operazione non riuscita')",
+        )
+
+    def repository_commands(self, pane, repo, key):
+        if not self.can_write or self.demo:
+            return
+        bar = pane.div(class_="links")
+        self.command(bar, "Sincronizza dal server Git", "git_sync", repository_id=key)
+        if getattr(self.operations.service, "fixed_scope", False):
+            return
+        for field, on, off in (
+            ("webhook_sync", "Abilita webhook", "Disabilita webhook"),
+            ("inactive", "Disattiva repository", "Riattiva repository"),
+        ):
+            active = repo.get(field) == "Sì"
+            values = {"repository_id": key, field: not active}
+            self.command(bar, off if active else on, "git_repository_update", **values)
+
+    def event(self, pane, key):
+        """The branch or tag of a push, its changed files and the retry of a failed event."""
+        event = self.operations.git_event(key)
+        if event["processing"] == "failed" and self.can_write:
+            self.command(
+                pane.div(class_="links"), "Rimetti in coda", "git_event_retry", event_id=key
+            )
+        if event.get("title"):
+            pane.p(f"#{event['number']}  ·  {event['action']}  ·  {event['title']}", class_="meta")
+        if not event.get("ref"):
+            return
+        pane.p(f"{event['ref']}  ·  {event['after'][:12]}", class_="meta")
+        for change in event.get("changes", [])[:200]:
+            label = f"{change['status']}  {change['path']}"
+            if change["status"] in ("D", "T"):
+                pane.p(label, class_="meta")
+            else:
+                target = [event["repo_id"], event["after"], change["path"]]
+                jump(pane, label, route("source", "", json.dumps(target)), "fileitem")
+
+    def changed_files(self, pane, key=""):
+        pane.h1("File modificati")
+        files = self.operations.git_changes()["files"]
+        pane.p("File degli ultimi 50 push elaborati.", class_="meta")
+        if not files:
+            pane.p("Nessun file disponibile.")
+        for item in files:
+            target = json.dumps([item["repository_id"], item["sha"], item["path"]])
+            label = f"{item['path']}  ·  {item['title']}  ·  {item['sha'][:12]}"
+            jump(pane, label, route("source", "", target), "fileitem")
+
+    def source_file(self, pane, key=""):
+        jump(pane, "← File modificati", route("changes"))
+        try:
+            repository_id, sha, path = json.loads(key)
+            if self.operations.service is None:
+                raise LookupError
+            document = self.operations.service.source(repository_id, sha, path)
+        except (ValueError, TypeError, LookupError):
+            pane.p("File non disponibile a questa revisione.")
+            return
+        pane.h1(document["path"])
+        pane.p(document["sha"], class_="meta")
+        pane.pre(document["text"], class_="sourcetext")
 
     @endpoint
     def account(self, provider=None, server="", operation=None, **kwargs):
@@ -514,7 +601,7 @@ class Browser(FramePage):
             table, parent, key = json.loads(state)
             if (
                 not all(isinstance(v, str) for v in (table, parent, key))
-                or (table not in TABLES and table not in ("home", "archive", "connect", "explore"))
+                or (table not in TABLES and table not in VIEWS)
                 or (parent and parent not in TABLES)
             ):
                 raise ValueError
@@ -523,6 +610,11 @@ class Browser(FramePage):
             return
         if table == "connect" and self.desktop:
             return self.connect(root.div())
+        if table in ("changes", "source"):
+            if self.operations:
+                show = self.changed_files if table == "changes" else self.source_file
+                show(root.div(datapath="git.view"), key)
+            return
         try:
             data = (
                 direct.organization(owner, revision)
@@ -565,6 +657,8 @@ class Browser(FramePage):
         title, fields = TABLES[table]
         if parent == "repository" and table in SECTIONS and key in data[parent]:
             if section is None:
+                if not owner:
+                    self.repository_commands(pane, data["repository"][key], key)
                 return repository(pane, data, key, table, owner, revision)
             if section != table or active != table:
                 return
@@ -606,7 +700,12 @@ class Browser(FramePage):
             pane.p("Nessun record disponibile.")
             return
         if table == "webhook_event":
-            pane.p("Consegne di esempio. La ricezione dei webhook è disattivata.", class_="note")
+            if self.demo:
+                pane.p(
+                    "Consegne di esempio. La ricezione dei webhook è disattivata.", class_="note"
+                )
+            elif self.can_write and self.operations.service:
+                self.command(pane.div(class_="links"), "Elabora eventi in attesa", "git_process")
         rows = Bag()
         for i, rid in enumerate(ids):
             row = data[table][rid]
@@ -680,6 +779,8 @@ class Browser(FramePage):
             root.p("Record non disponibile.")
             return
         root.h2(caption(data, table, key))
+        if table == "webhook_event" and self.operations:
+            self.event(root, key)
         if table in ("repository", "organization"):
             jump(root, "Apri pagina", route(table, "", key))
         links = related(data, table, key)

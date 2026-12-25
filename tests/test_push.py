@@ -1,55 +1,46 @@
-import asyncio
 import hmac
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import httpx
 import psycopg
 import pytest
 
+from gramlot_git_app.browser import create
 from gramlot_git_app.demo import demo_app
 from gramlot_git_app.push import GitApp, ZERO
 from gramlot_git_app.revision import git
-from gramlot_git_app.web import StudioGit, Webhook
+from running import call
 from test_model import database  # noqa: F401
 
 
-def request(app, method, path, **options):
-    async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="https://test"
-        ) as client:
-            return await client.request(method, path, **options)
-
-    return asyncio.run(run())
+def request(service, method, path, **options):
+    """One request to a new Kajenn server with the applications of the service."""
+    return call(lambda: create(service=service), method, path, **options)
 
 
 def test_fixture(tmp_path):
     app = demo_app(tmp_path)
+    app.dsn = ""
     doc = json.loads((Path(__file__).parent / "fixtures/studio.json").read_text())
     assert app.head == doc
     assert "99" in (app.root / doc["path"]).read_text()
-    views = StudioGit(app, None, "/app/source")
-    assert "/app/source?" in request(views, "GET", "/git/").text
+    files = request(app, "GET", "/git/git_changes").json()["files"]
+    assert [item["title"] for item in files] == ["PR #7", "Push · main"]
     args = doc.copy()
     del args["text"]
-    assert request(views, "GET", "/git/source", params=args).json() == doc
+    assert request(app, "GET", "/git/git_source", params=args).json() == doc
     for invalid in [
         dict(path="../demo.py"),
         dict(sha=ZERO),
         dict(line=3),
         dict(repository_id="repo-b"),
     ]:
-        assert request(views, "GET", "/git/source", params=args | invalid).status_code == 404
+        assert request(app, "GET", "/git/git_source", params=args | invalid).status_code == 404
 
 
 def test_push(database, tmp_path, monkeypatch):  # noqa: F811
-    exercise_push(database, tmp_path, monkeypatch, Webhook)
-
-
-def exercise_push(db_info, tmp_path, monkeypatch, ingress):
-    _, dsn = db_info
+    _, dsn = database
     demo = demo_app(tmp_path)
     sha = demo.head["sha"]
     root = demo.root
@@ -73,7 +64,7 @@ def exercise_push(db_info, tmp_path, monkeypatch, ingress):
     service = GitApp(
         dsn, {"repo-a": mirror, "repo-b": mirror_b}, allowed.__contains__, sage_config=config
     )
-    hooks = ingress(service)
+    hooks = service
 
     def send(host="a", delivery="one", secret=None, **updates):
         body = json.dumps(
@@ -114,14 +105,14 @@ def exercise_push(db_info, tmp_path, monkeypatch, ingress):
     assert {e["repository_id"] for e in events} == {"repo-a", "repo-b"}
     assert service.process_one() is None
     assert len(service.links()) == 1
-    views = StudioGit(service, None)
+    views = service
     target = service.links()[0]
     del target["title"]
     target["line"] = 2
-    assert request(views, "GET", "/git/source", params=target).json() == demo.head
+    assert request(views, "GET", "/git/git_source", params=target).json() == demo.head
     allowed.clear()
     assert not service.links()
-    assert request(views, "GET", "/git/source", params=target).status_code == 404
+    assert request(views, "GET", "/git/git_source", params=target).status_code == 404
     allowed.add("repo-a")
     git(root, "restore", "src/demo.py")
     git(root, "mv", "src/demo.py", "src/new.py")
@@ -173,8 +164,8 @@ def exercise_push(db_info, tmp_path, monkeypatch, ingress):
     assert service.process_one()["changes"][0]["status"] == "D"
     with psycopg.connect(dsn) as db:
         assert db.execute(
-            "SELECT commit_sha FROM gitapp.branch WHERE repository_id='repo-a'"
-        ).fetchone() == (None,)
+            "SELECT name,commit_sha FROM gitapp.branch WHERE repository_id='repo-a'"
+        ).fetchall() == [("other", new)]
     git(root, "branch", "main", sha)
     assert send(delivery="restore", after=sha) == 202
     assert service.process_one()["current"] == sha

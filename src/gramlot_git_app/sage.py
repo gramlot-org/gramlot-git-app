@@ -15,7 +15,8 @@ from asqueel import AsqueelDb, SqlDatabaseConfig
 
 from . import model
 from .credentials import webhook_secret
-from .push import GitApp, authenticate, key, repository_number
+from .mirror import key
+from .push import GitApp, authenticate, repository_number
 from .revision import SHA, git
 from .subscriptions import read_config
 
@@ -144,6 +145,7 @@ def _mapping(db, rows):
 class SageGitApp(GitApp):
     """Authenticate shared hooks before opening a database connection."""
 
+    fixed_scope = True  # The Sage profile lists the repositories.
     endpoints = {
         HOST_ID: ("github", HOST, "SAGE"),
         "forgejo-sage": ("forgejo", "https://hub.genro.com/api/v1", "SAGE_FORGEJO"),
@@ -241,7 +243,10 @@ def bootstrap(dsn, profile_dir, mirror_dir):
                     ),
                 )
             _mapping(db, rows)
-    return open_service(dsn, profile_dir, root)
+    service, mapping = open_service(dsn, profile_dir, root)
+    for repository_id in service.mirrors:
+        service.load(repository_id)
+    return service, mapping
 
 
 if __name__ == "__main__":

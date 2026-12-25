@@ -11,7 +11,7 @@ dependencies = ["asqueel>=0.10.2", "psycopg[binary]"]
 
 [project.optional-dependencies]
 bootstrap = ["asqueel[migration]>=0.10.8,<0.11", "asqueel-migration[postgresql,validation]>=0.6.0"]
-browser = ["gramlot", "gramlot-py-server", "uvicorn"]
+browser = ["gramlot", "gramlot-py-server", "kajenn>=0.10.3", "uvicorn"]
 test = ["pytest", "httpx"]
 
 [tool.pytest.ini_options]

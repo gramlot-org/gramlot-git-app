@@ -6,7 +6,6 @@ import json
 import pytest
 
 from gramlot_git_app.sage import HOST, SageGitApp
-from gramlot_git_app.web import Webhook
 from test_push import request
 
 
@@ -17,7 +16,7 @@ def ingress(monkeypatch, tmp_path):
     profile = tmp_path / "sage.json"
     profile.write_text(json.dumps({"profile": "sage", "hosts": {HOST: {"42": "org/project"}}}))
     service = SageGitApp("invalid", {"local": tmp_path}, {(HOST, "42"): "local"}, profile)
-    return Webhook(service)
+    return service
 
 
 def send(ingress, provider, event, data, secret=None):
@@ -46,7 +45,7 @@ def test_ignore_before_database(ingress):
     ]:
         response = send(ingress, provider, "push", {"repository": repo})
         assert response.status_code == 200 and not response.json()["accepted"]
-    ingress.app.sage_config.unlink()
+    ingress.sage_config.unlink()
     assert (
         send(ingress, "github", "push", {"repository": {"id": 42, "private": False}}).status_code
         == 200

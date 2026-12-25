@@ -20,8 +20,8 @@ afterwards. A missing commit requires an explicit new snapshot.
 
 ## Delivery
 
-Mount gramlot_git_app.web.Webhook(service) on the HTTP ASGI ingress at
-POST /hooks/{git_host_id}, preserving the raw body and path. Run
+Mount gramlot_git_app.application.GitHooks(service=service) in the Kajenn
+site at /hooks with request(body="raw"). It answers POST /hooks/{git_host_id}. Run
 service.process_one() and service.deliver_one("sage", accept) in workers.
 The synchronous accept(event) callback receives version 1 branch pushes
 with host and external_id from PostgreSQL, internal host_id and repository_id,
@@ -39,8 +39,8 @@ Tags stay outside Sage. False or exceptions leave delivery pending.
 ## Verification boundary
 
 With Kajenn importable and GITAPP_TEST_DSN set to disposable PostgreSQL,
-run python -m pytest -q. tests/test_kajenn.py exercises signed ASGI
-requests through Kajenn SecurityHeadersMiddleware, local mirrors and the
+run python -m pytest -q. tests/test_push.py exercises signed requests
+through a Kajenn server, local mirrors and the
 transactional dispatcher. The cluster ingress, durable Sage consumer,
 GitHub subscriptions and end-to-end rollout are operator responsibilities.
 
@@ -56,7 +56,8 @@ the single mirror writer. The job requires Git, Python 3.12+, the installed
 Gitlot package with its bootstrap extra (`pip install '.[bootstrap]'`)
 and HTTPS access to api.github.com and github.com. The worker image
 does not need migration dependencies once the schema is provisioned.
-No GitHub token is required for these public repositories.
+No GitHub token is required for these public repositories. The job also copies
+all the branches and commits of the mirrors to the database.
 
 ```sh
 python -m gramlot_git_app.sage "$SAGE_PROFILE" "$SAGE_MIRRORS"
@@ -86,7 +87,7 @@ to cover pushes between cloning and ingress activation.
 
 ## Shared webhook subscriptions
 
-Use one push-only JSON webhook per GitHub organization (gramlot-org,
+Use one JSON webhook with the `push`, `issues` and `pull_request` events per GitHub organization (gramlot-org,
 asqueel-org, kajenn-org, genro-org) at /hooks/github-sage. Configure the
 Forgejo system push webhook separately at /hooks/forgejo-sage with
 GITAPP_WEBHOOK_SECRET_SAGE_FORGEJO, distinct from GITAPP_WEBHOOK_SECRET_SAGE.
@@ -96,7 +97,7 @@ SageGitApp authenticates the raw body before decoding. A signed ping needs
 no repository. A signed push must have an explicit JSON false in
 repository.private, a stable API base and repository ID in the startup
 mapping and current profile, read permission and a matching internal ID.
-Out-of-scope pushes return 200 without queueing or storing the payload.
+Issue and pull request events follow the same rules. Out-of-scope events return 200 without queueing or storing the payload.
 No Forgejo identity is admitted by the seven-project public profile.
 The system hook alone does not grant access to private sources.
 

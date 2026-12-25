@@ -40,3 +40,6 @@
 .gitapp .settings{margin:14px 0}
 .gitapp .chat-command{--gramlot-icon-size:19px;--gramlot-action:#dce7f3}
 @media(max-width:850px){.gitapp .status{display:none}.gitapp .content{padding:10px}.gitapp .detail{padding:12px}.gitapp .mast{padding:0 3px}}
+.gitapp .notice{position:fixed;right:18px;bottom:18px;z-index:20;padding:10px 16px;border-radius:8px;background:#142b45;color:white;font-size:14px;max-width:min(480px,90vw)}
+.gitapp .sourcetext{overflow:auto;padding:16px;border:1px solid var(--gramlot-border);border-radius:10px;background:var(--gramlot-surface);font:13px/1.6 ui-monospace,monospace}
+.gitapp .fileitem{display:block;width:100%;height:auto;min-height:0;padding:6px 8px;border:0;background:transparent;box-shadow:none;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--gramlot-link,#0b63ce);cursor:pointer}
