@@ -7,11 +7,11 @@ name = "gramlot-git-app"
 version = "0.0.0.dev0"
 description = "Shared Git host and repository model for Kajenn applications"
 requires-python = ">=3.12"
-dependencies = ["asqueel>=0.10.2", "psycopg[binary]"]
+dependencies = ["asqueel", "psycopg[binary]"]
 
 [project.optional-dependencies]
-bootstrap = ["asqueel[migration]>=0.10.8,<0.11", "asqueel-migration[postgresql,validation]>=0.6.0"]
-browser = ["gramlot", "gramlot-py-server", "kajenn>=0.10.3", "uvicorn"]
+bootstrap = ["asqueel[migration]", "asqueel-migration[postgresql,validation]"]
+browser = ["gramlot", "gramlot-py-server", "kajenn", "uvicorn"]
 test = ["pytest", "httpx"]
 
 [tool.pytest.ini_options]
