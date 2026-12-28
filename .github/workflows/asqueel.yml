@@ -1,0 +1,55 @@
+name: Git App PostgreSQL
+on:
+  push:
+    branches: [codex/asqueel-0121-postgres]
+  pull_request:
+    branches: [develop, main]
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: gx_dev-gitapp
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install stable packages and verify the imported distribution
+        run: |
+          python -m pip install --no-cache-dir '.[bootstrap,browser,test]'
+          python -m pip check
+          python - <<'PY'
+          import asqueel
+          from importlib.metadata import distribution, version
+          from pathlib import Path
+          for name in ('asqueel', 'asqueel-migration', 'gramlot', 'gramlot-py-server', 'kajenn', 'psycopg'):
+              print(name, version(name))
+          assert Path(asqueel.__file__).resolve() == distribution('asqueel').locate_file('asqueel/__init__.py').resolve()
+          assert tuple(map(int, version('asqueel').split('.')[:3])) >= (0, 12, 1)
+          PY
+      - name: Test services, bootstrap, mirror and incremental sync
+        env:
+          GITAPP_TEST_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }} user=postgres dbname=postgres
+        run: |
+          set -euo pipefail
+          (while true; do df -B1 . | tail -1 >> "$RUNNER_TEMP/usage"; sleep 1; done) &
+          monitor=$!
+          trap 'kill "$monitor"; awk "NR==1 {base=\$3} \$3>peak {peak=\$3} END {print \"Peak additional used bytes:\", peak-base}" "$RUNNER_TEMP/usage"' EXIT
+          python -m pytest -v --tb=short
+          python gramlotx/assemble.py "$RUNNER_TEMP"
+          PYTHONPATH="$RUNNER_TEMP/gitapp" python tests/check_desktop.py

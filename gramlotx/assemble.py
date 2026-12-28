@@ -16,6 +16,8 @@ def assemble(project):
     package = project / "packages/main"
     for name in (
         "catalog.py",
+        "subscriptions.py",
+        "sync.py",
         "views.py",
         "direct.py",
         "accounts.py",
